@@ -127,7 +127,7 @@ def host(monkeypatch):
         return Break(nxt, f"intro {nxt.title}", Path("/dev/null"), seconds=20)
     h.generate = generate
     h.ducker = FakeDucker(player)
-    h.make_ducker = lambda: h.ducker
+    h.make_ducker = lambda *level: h.ducker
     return h
 
 
@@ -327,3 +327,77 @@ def test_break_now_shows_time_not_songs(host):
     play_through(host, end=1_000)
     host.request_break()
     assert host.break_eta()[0] == "ms"
+
+
+# ---------- fade out with a jingle ----------
+
+def _record(host):
+    """One list with the fades, pauses/plays and sounds in the order they happen."""
+    order, player, clip = [], host.player, host.clip
+    pause, play, start = player.pause, player.play, clip.start
+    host.ducker.duck = lambda ms: order.append(("fade", player.pos)) or host.ducker._available
+    host.ducker.restore = lambda ms: order.append(("restore", ms))
+    player.pause = lambda: (order.append("pause"), pause())
+    player.play = lambda: (order.append("play"), play())
+    clip.start = lambda path: (order.append(path.name), start(path))
+    return order
+
+
+def test_jingle_fades_out_then_pauses_plays_the_jingle_and_resumes(host):
+    host.cfg.brk.transition = "jingle"
+    host.counter = 1
+    order = _record(host)
+    play_through(host)
+    (fade, pos), *rest = order
+    assert fade == "fade"
+    # the fade ends where pause mode would pause: lead_ms before the end
+    assert 60_000 - pos == pytest.approx(host.cfg.brk.lead_ms + host.cfg.brk.fade_down_ms, abs=250)
+    assert rest == ["pause", ("restore", 0), "chime.wav", "null", "sting.wav", "play"]
+    next_track(host, 2)
+    assert host.counter == 0
+
+
+def test_jingle_without_volume_control_just_pauses(host):
+    host.cfg.brk.transition = "jingle"
+    host.ducker._available = False
+    host.counter = 1
+    order = _record(host)
+    play_through(host)
+    assert order == ["pause", "chime.wav", "null", "sting.wav", "play"]
+
+
+def test_user_pressing_play_during_the_jingle_ends_the_break(host):
+    host.cfg.brk.transition = "jingle"
+    host.counter = 1
+
+    def user(p):
+        if p.calls == ["pause"] and host.clip.started:
+            p.status = "Playing"
+    host.player.on_state = user
+    play_through(host)
+    assert [x.name for x in host.clip.started] == ["chime.wav"]   # no talk, no sting
+    assert host.player.calls == ["pause"]                         # we never press play
+
+
+def test_user_pausing_during_the_fade_skips_the_break(host):
+    host.cfg.brk.transition = "jingle"
+    host.counter = 1
+    order = _record(host)
+    duck = host.ducker.duck
+
+    def fade_then_user_pauses(ms):
+        duck(ms)
+        host.player.status = "Paused"
+        return True
+    host.ducker.duck = fade_then_user_pauses
+    play_through(host)
+    assert order[1:] == [("restore", 0)]                          # volume back, nothing else
+    assert host.clip.started == [] and host.player.calls == []
+
+
+def test_break_eta_in_jingle_mode_counts_to_the_fade(host):
+    host.cfg.brk.transition = "jingle"
+    host.counter = 1
+    play_through(host, end=30_000)
+    b = host.cfg.brk
+    assert host.break_eta() == ("ms", 30_000 - b.lead_ms - b.fade_down_ms)

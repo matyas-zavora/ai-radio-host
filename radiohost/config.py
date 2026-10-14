@@ -33,9 +33,11 @@ class BreakConfig:
     min_seconds: int = 15          # target speech length
     max_seconds: int = 25
     transition: str = "pause"      # pause = stop the music | duck = talk over lowered music
+    #                                jingle = fade out, pause, jingle, talk, sting, play
     duck_level: int = 30           # music volume while the host talks, % of the original
     fade_down_ms: int = 1500
     fade_up_ms: int = 3000
+    jingle: str = ""               # "" / "sweep" = built-in sound, or a path to your own file
 
 
 @dataclass

@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import logging
 import shlex
 import shutil
 import subprocess
 from pathlib import Path
 
+log = logging.getLogger("radiohost")
+
 CANDIDATES = (["pw-play"], ["paplay"], ["mpv", "--no-video", "--really-quiet"], ["afplay"])
+SOUNDS = Path(__file__).resolve().parent / "sounds"   # made by tools/make_jingles.py
+JINGLES = {"": "Station chime", "sweep": "Radio sweep"}   # built-in break.jingle values
+
+
+def jingle_paths(setting: str) -> tuple[Path, Path | None]:
+    """(intro, outro sting) for break.jingle: a built-in name, or the user's own file (no sting)."""
+    if setting in JINGLES:
+        return SOUNDS / f"{setting or 'chime'}.wav", SOUNDS / "sting.wav"
+    path = Path(setting).expanduser()
+    if path.is_file():
+        return path, None
+    log.warning("Jingle %s not found; using the built-in one", path)
+    return jingle_paths("")
 
 
 class AudioError(Exception):

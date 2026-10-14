@@ -10,7 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .audio import ClipPlayer
+from .audio import ClipPlayer, jingle_paths
 from .config import CACHE_DIR, Config
 
 SESSION_START = time.time()   # break clips from this run are kept until the next run
@@ -90,7 +90,7 @@ class RadioHost:
         self._stop = threading.Event()
         self.talking: Track | None = None   # set while a break clip is playing
         self.talk_ends_at = 0.0             # time.monotonic() when the current clip ends
-        self.make_ducker = lambda: Ducker(cfg.brk.duck_level)
+        self.make_ducker = lambda level=cfg.brk.duck_level: Ducker(level)
         self.force_break = False            # "break after this song", set by the GUI
 
     def stop(self) -> None:
@@ -119,6 +119,8 @@ class RadioHost:
         if self._ducking and not (p and p.pause_instead):
             seconds = p.ready.seconds if p and p.ready else self.cfg.brk.max_seconds
             lead = seconds * 500 + self.cfg.brk.fade_down_ms
+        elif self._jingle and not (p and p.pause_instead):
+            lead = self._lead_ms()   # counts to the start of the fade-out
         else:
             lead = self.cfg.brk.lead_ms
         return ("ms", max(0, int(st.remaining_ms - lead)))
@@ -177,10 +179,16 @@ class RadioHost:
     def _ducking(self) -> bool:
         return self.cfg.brk.transition == "duck"
 
+    @property
+    def _jingle(self) -> bool:
+        return self.cfg.brk.transition == "jingle"
+
     def _lead_ms(self) -> int:
         """Worst-case time before the song's end at which the break starts."""
         b = self.cfg.brk
-        return b.max_seconds * 500 + b.fade_down_ms if self._ducking else b.lead_ms
+        if self._ducking:
+            return b.max_seconds * 500 + b.fade_down_ms
+        return b.lead_ms + (b.fade_down_ms if self._jingle else 0)  # the fade ends at lead_ms
 
     def _final_at(self) -> int:
         return max(FINAL_CHECK_AT_MS, self._lead_ms() + 4000)
@@ -261,6 +269,14 @@ class RadioHost:
                 else:
                     self.do_transition(state, brk)
                     return
+        if self._jingle and not p.pause_instead and brk and p.verified \
+                and state.remaining_ms <= self._lead_ms():
+            if self.dry_run or self.make_ducker(0).available():
+                self.do_break(state, brk, fade=True)
+                return
+            p.pause_instead = True
+            log.info("Can't lower the player's volume (music not on this computer?); "
+                     "pausing without the fade for this break")
         if state.remaining_ms <= self.cfg.brk.lead_ms:
             if p.verified and brk:
                 self.do_break(state, brk)
@@ -456,7 +472,40 @@ class RadioHost:
                 return
             time.sleep(0.2)
 
-    def do_break(self, state: PlayerState, brk: Break, late: bool = False) -> None:
+    def _still_playing(self, expected: Track) -> bool:
+        try:
+            s = self.player.state()
+        except PlayerUnavailable:
+            return True   # can't tell; pausing will fail too if it's really gone
+        return s is not None and s.playing and s.track is not None and s.track.same_as(expected)
+
+    def _watch_paused(self, expected: Track) -> str:
+        """Wait for the current sound while the music is paused: "" when it ended,
+        "stop" when we're shutting down, "user" when the user took over playback."""
+        try:
+            while self.clip.running():
+                time.sleep(0.2)
+                try:
+                    s = self.player.state()
+                except PlayerUnavailable:
+                    continue
+                if s is None:
+                    continue
+                if self._stop.is_set():
+                    log.info("Stopping: ending the break early")
+                    self.clip.stop()
+                    return "stop"
+                if s.playing or (s.track and not s.track.same_as(expected)):
+                    log.info("You took over playback; stopping the break")
+                    self.clip.stop()
+                    return "user"
+            return ""
+        finally:
+            if err := self.clip.failed():
+                log.warning("Clip playback failed: %s", err)
+
+    def do_break(self, state: PlayerState, brk: Break, late: bool = False,
+                 fade: bool = False) -> None:
         p = self.plan
         p.done = True
         self.force_break = False
@@ -468,41 +517,40 @@ class RadioHost:
             return
 
         expected = state.track  # the track that must stay loaded while we talk
+        intro, outro = jingle_paths(self.cfg.brk.jingle) if self._jingle else (None, None)
+        sounds = [x for x in (intro, brk.audio, outro) if x]
+        ducker = self.make_ducker(0) if fade else None   # jingle mode: fade out to silence first
+        if ducker and not ducker.duck(self.cfg.brk.fade_down_ms):
+            ducker = None   # the stream vanished: just pause
         try:
+            if ducker and not self._still_playing(expected):
+                log.info("You paused or changed the song during the fade; skipping the break")
+                return
             self.player.pause()
             if late:
                 self.player.seek_start()
         except PlayerUnavailable as e:
             log.warning("Could not pause (%s); skipping break", e)
             return
+        finally:
+            if ducker:
+                ducker.restore(0)   # while paused, so the next song starts at normal volume
         log.info("ON AIR: introducing %s", brk.next)
-        self.clip.start(brk.audio)
-        self.talk_ends_at = time.monotonic() + brk.seconds
+        self.clip.start(sounds[0])
+        self.talk_ends_at = time.monotonic() + brk.seconds + sum(
+            wav_seconds(x) for x in (intro, outro) if x)
         self.talking = brk.next
 
-        user_took_over = False
         time.sleep(0.3)  # let the pause land before reading status
         self._wait_until_paused()
-        while self.clip.running():
-            time.sleep(0.2)
-            try:
-                s = self.player.state()
-            except PlayerUnavailable:
-                continue
-            if s is None:
-                continue
-            if self._stop.is_set():
-                log.info("Stopping: ending the break early")
-                self.clip.stop()
+        outcome = self._watch_paused(expected)
+        for sound in sounds[1:]:
+            if outcome:
                 break
-            if s.playing or (s.track and not s.track.same_as(expected)):
-                log.info("You took over playback; stopping the break")
-                self.clip.stop()
-                user_took_over = True
-                break
+            self.clip.start(sound)
+            outcome = self._watch_paused(expected)
         self.talking = None
-        if err := self.clip.failed():
-            log.warning("Clip playback failed: %s", err)
+        user_took_over = outcome == "user"
 
         self.last_break_for = None if late else brk.next
         if user_took_over:
@@ -512,6 +560,9 @@ class RadioHost:
                 s = self.player.state()
                 if s is not None and s.status == "Paused" and s.track.same_as(expected):
                     self.player.play()
+                if ducker:   # a player that opens a new stream on play gets the volume too
+                    time.sleep(0.5)
+                    ducker.hold()
                 log.info("Back to the music")
                 return
             except PlayerUnavailable as e:

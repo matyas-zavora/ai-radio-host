@@ -31,3 +31,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["radiohost*"]
+
+[tool.setuptools.package-data]
+radiohost = ["sounds/*.wav"]

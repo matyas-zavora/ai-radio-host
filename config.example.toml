@@ -9,9 +9,11 @@ lead_ms = 800             # pause this long before the current track ends
 min_seconds = 15          # target length of the spoken break
 max_seconds = 25
 transition = "pause"      # pause = stop the music | duck = talk over the lowered music (radio style, see README)
+#                           jingle = fade out, pause, jingle, talk, sting, next song
 duck_level = 30           # music volume while the host talks, % of normal
 fade_down_ms = 1500
 fade_up_ms = 3000
+jingle = ""               # jingle mode: "" = station chime, "sweep" = radio sweep, or a path to your own sound
 
 [host]
 language = "en"           # "en" or "cs"; override per run with --lang

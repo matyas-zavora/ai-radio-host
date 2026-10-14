@@ -5,6 +5,7 @@ __pycache__/
 config.toml
 /voices/
 *.wav
+!radiohost/sounds/*.wav
 *.egg-info/
 build/
 dist/
