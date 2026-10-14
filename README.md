@@ -284,7 +284,7 @@ after 3 minutes and says what to check. Still stuck?
 | Tab | What it's for |
 |---|---|
 | **On Air** | The studio sign: grey **OFF**; green **READY** while waiting, with how many songs are left or a countdown to the break; red pulsing **ON AIR** while the host talks, with the time left. Also the on-air switch, the host and voice volume, **Break after this song**, the current song, and every break since the app opened (who said it, Song 1 → Song 2; ▶ replays one). |
-| **Host** | Everything about the host, applied immediately: language, name, personality, and saved **hosts** (pick one from the list to switch name, personality and voice together; **New Host…** creates another); the **script writer** (Claude Sonnet 5, Haiku 4.5, Opus 5, or a local Ollama model); the **voice** (volume with a ▶ test, and all Google and Piper voices for the language with ▶ samples). Each language keeps its own voice. |
+| **Host** | Everything about the host, applied immediately: the **station** (its name, and **Rotate hosts** every N minutes, see below); language, name, personality, and saved **hosts** (pick one from the list to switch name, personality and voice together; **New Host…** creates another); the **script writer** (Claude Sonnet 5, Haiku 4.5, Opus 5, or a local Ollama model); the **voice** (volume with a ▶ test, and all Google and Piper voices for the language with ▶ samples). Each language keeps its own voice. |
 | **Settings** | Breaks (how often, the transition, music volume while talking, length, when a skipped song still counts), advanced options, accounts, **Run setup again**, and **Reset everything**. |
 | **Log** | What the app is doing, including the full text of every break and why a break was skipped. |
 | **Contact** | Version, links to the project page, bug reports, ideas (in Discussions) and updates, **Copy system info** for bug reports, and credits. |
@@ -303,6 +303,24 @@ opens the window; right-click has On air, Break after this song and Quit. If
 you close the window while on air, the app asks whether to keep running in the
 background. (On macOS there's no tray: Cmd+W or the close button hides the window and
 the host keeps going; the Dock icon or Cmd+Tab brings it back, and Cmd+Q quits.)
+
+## Station & DJ rotation
+
+Give the station a name on the Host tab and the host mentions it now and then
+("You're listening to …"); leave it empty and no station is ever named.
+
+With two or more saved hosts, **Rotate hosts** makes them take turns like a real
+station: after **Every N minutes** on the mic, the next break is the host's
+farewell (they name who takes over), then the next host in the list takes the
+mic with their own personality and voice, and their first break is an arrival
+("just came into the studio"). The order wraps around. If a farewell is skipped
+(queue change, you skipped a song), it is simply written again for the next break.
+
+Picking another host while on air works the same way, rotation on or off: the
+current host says goodbye at the next break and the new one arrives at the one
+after; "Next: …" shows the pending handover, and picking the current host again
+cancels it. Off air, picking a host switches right away. The On Air tab shows who
+is on the mic, and the breaks list marks farewells and arrivals.
 
 ## Talking over the music
 
@@ -329,7 +347,7 @@ voice about halfway through, and the music fades back up afterwards.
 |---|---|
 | **Spotify** (your own developer app) | Read access to what's playing and your queue; pause/play only in fallback cases. |
 | **Wikipedia, MusicBrainz** | Searches for the song title and artist. |
-| **Anthropic** (or your local Ollama) | Only the Wikipedia/MusicBrainz facts and the host's instructions. **No Spotify data**: the AI writes `{song}`/`{artist}` placeholders that the app fills in locally, because Spotify's terms forbid feeding Spotify content (including song metadata) into AI models. |
+| **Anthropic** (or your local Ollama) | Only the Wikipedia/MusicBrainz facts, the local time and the host's instructions (including the station and host names you typed). **No Spotify data**: the AI writes `{song}`/`{artist}` placeholders that the app fills in locally, because Spotify's terms forbid feeding Spotify content (including song metadata) into AI models. |
 | **Google Cloud TTS** (if used) | The text of the break, to turn it into speech. |
 | **GitHub** | One request for the latest release when the app opens (can be turned off in Settings → Advanced). |
 

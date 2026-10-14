@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audio import ClipPlayer
-from .config import CACHE_DIR, Config
+from .config import CACHE_DIR, Config, load_config, save_config, switch_host
 
 SESSION_START = time.time()   # break clips from this run are kept until the next run
 from .ducking import Ducker
@@ -20,7 +20,7 @@ from .models import PlayerState, Track
 from .player import PlayerControl, PlayerUnavailable
 from .script import ScriptWriter
 from .spotify_api import RateLimited, SpotifyClient, SpotifyError
-from .tts import TTSProvider, wav_seconds
+from .tts import TTSProvider, build_tts, wav_seconds
 
 log = logging.getLogger("radiohost")
 
@@ -54,6 +54,9 @@ class Plan:
     cancelled: str | None = None
     done: bool = False
     pause_instead: bool = False   # talking over the music isn't possible for this break
+    kind: str | None = None       # "" | "farewell" | "arrival", fixed at the first generation
+    other_host: str = ""          # farewell: who takes over; arrival: who handed over
+    wanted: str | None = None     # the requested handover when the kind was decided
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -72,7 +75,7 @@ class RadioHost:
         self.tts = tts
         self.dry_run = dry_run
         self.facts = FactFinder([cfg.host.language])
-        self.writer = ScriptWriter(cfg.llm, cfg.host, cfg.brk)
+        self.writer = ScriptWriter(cfg.llm, cfg.host, cfg.brk, cfg.station.name)
         self.clip = None if dry_run else ClipPlayer(cfg.audio_command, cfg.audio_volume)
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="radiohost")
 
@@ -92,6 +95,11 @@ class RadioHost:
         self.talk_ends_at = 0.0             # time.monotonic() when the current clip ends
         self.make_ducker = lambda: Ducker(cfg.brk.duck_level)
         self.force_break = False            # "break after this song", set by the GUI
+        # DJ rotation
+        self.on_mic_since = time.monotonic()   # when the current host took over
+        self.arriving_from: str | None = None  # set after a handover until the arrival break plays
+        self.handover_to: str | None = None    # host picked in the app while on air
+        self.handovers = 0                     # read by the GUI to notice a new host
 
     def stop(self) -> None:
         self._stop.set()
@@ -146,16 +154,17 @@ class RadioHost:
 
     # ---------- generation (worker threads) ----------
 
-    def generate(self, nxt: Track, previous: Track | None) -> Break:
+    def generate(self, nxt: Track, previous: Track | None, kind: str = "",
+                 other_host: str = "") -> Break:
         t0 = time.monotonic()
         facts = self.facts.find(nxt)
         log.info("Facts for %s: %d found", nxt, len(facts.items))
         for f in facts.items:
             log.debug("  fact: %s", f)
-        script = self.writer.write(nxt, facts, previous)
+        script = self.writer.write(nxt, facts, previous, kind, other_host)
         log.info("Script for %s (%d words):\n    %s", nxt, len(script.split()), script)
         entry = {"time": time.strftime("%H:%M"), "track": nxt, "previous": previous,
-                 "host": self.cfg.host.name, "script": script,
+                 "host": self.cfg.host.name, "kind": kind, "script": script,
                  "facts": len(facts.items), "audio": None}
         self.history.append(entry)
         audio, seconds = None, len(script.split()) / 2.4
@@ -242,6 +251,7 @@ class RadioHost:
         if self.plan is None:
             self.plan = Plan(for_track=state.track)
             log.info("Break due after this track (%s); shuffle=%s", state.track, state.shuffle)
+        self._follow_handover(self.plan, state)
         self.step_plan(state)
 
         p = self.plan
@@ -260,10 +270,12 @@ class RadioHost:
                              "pausing for this break")
                 else:
                     self.do_transition(state, brk)
+                    self._after_break(p)
                     return
         if state.remaining_ms <= self.cfg.brk.lead_ms:
             if p.verified and brk:
                 self.do_break(state, brk)
+                self._after_break(p)
             else:
                 self.cancel(p, "break not ready/verified when the track ended")
 
@@ -289,6 +301,7 @@ class RadioHost:
               and state.position_ms < LATE_BREAK_MS and not self.dry_run):
             log.info("Missed the pre-end pause; doing the break at the start of %s", new)
             self.do_break(state, p.ready, late=True)
+            self._after_break(p)
         elif p and not p.done:
             if p.next and not new.same_as(p.next):
                 self.cancel(p, f"{new} started instead of {p.next}")
@@ -392,7 +405,84 @@ class RadioHost:
         p.verified = False
         log.info("Up next: %s%s — preparing break", nxt,
                  f" ({nxt.year})" if nxt.year else "")
-        p.gen = self.pool.submit(self.generate, nxt, p.for_track)
+        if p.kind is None:   # a regenerated break keeps its kind
+            self._decide_kind(p)
+        p.gen = self.pool.submit(self.generate, nxt, p.for_track, p.kind, p.other_host)
+
+    # ---------- DJ rotation ----------
+
+    def _next_host(self) -> str:
+        names = list(self.cfg.host.profiles)
+        return names[(names.index(self.cfg.host.name) + 1) % len(names)]
+
+    def request_handover(self, name: str) -> None:
+        """Called by the app: `name` takes over after a farewell break; the current host cancels."""
+        self.handover_to = None if name == self.cfg.host.name else name
+        if self.handover_to is None:
+            log.info("Handover cancelled: %s stays on the mic", name or "Unnamed host")
+        else:
+            log.info("%s takes over after the next break", name or "Unnamed host")
+
+    def _decide_kind(self, p: Plan) -> None:
+        p.wanted = self.handover_to
+        p.kind, p.other_host = self._break_kind()
+
+    def _follow_handover(self, p: Plan, state: PlayerState) -> None:
+        """The handover was picked or changed after this break was written: rewrite it."""
+        if p.kind in (None, "arrival") or p.done or p.cancelled or p.wanted == self.handover_to:
+            return
+        if state.remaining_ms > self._min_regen():
+            log.info("Host change: rewriting the next break")
+            self._decide_kind(p)
+            p.gen = self.pool.submit(self.generate, p.next, p.for_track, p.kind, p.other_host)
+        elif p.kind == "farewell":   # it names the wrong host
+            self.cancel(p, "host change came too late to rewrite the farewell")
+        else:
+            p.wanted = self.handover_to   # too late: the farewell is the break after this one
+
+    def _break_kind(self) -> tuple[str, str]:
+        r = self.cfg.rotation
+        if self.arriving_from is not None:
+            return "arrival", self.arriving_from
+        if self.handover_to is not None and self.handover_to in self.cfg.host.profiles:
+            return "farewell", self.handover_to
+        if (r.enabled and len(self.cfg.host.profiles) >= 2
+                and time.monotonic() - self.on_mic_since >= r.minutes * 60):
+            return "farewell", self._next_host()
+        return "", ""
+
+    def _after_break(self, p: Plan) -> None:
+        """A farewell that played hands over; a skipped one is simply written again next time."""
+        if not p.done:
+            return
+        if p.kind == "arrival":
+            self.arriving_from = None
+            self.on_mic_since = time.monotonic()   # the rotation timer starts now
+        elif p.kind == "farewell":
+            self.hand_over(p.other_host)
+
+    def hand_over(self, name: str) -> None:
+        """The next host takes the mic: their persona and voice, without restarting the loop."""
+        old = self.cfg.host.name
+        switch_host(self.cfg, name)
+        try:
+            self.writer = ScriptWriter(self.cfg.llm, self.cfg.host, self.cfg.brk,
+                                       self.cfg.station.name)
+            if self.tts is not None:
+                self.tts = build_tts(self.cfg.tts, self.cfg.host.language)
+        except Exception as e:  # keep the music going; the old voice stays
+            log.warning("Handover: couldn't set up %s fully: %s", name or "Unnamed host", e)
+        self.on_mic_since = time.monotonic()
+        self.arriving_from, self.handover_to = old, None
+        self.handovers += 1
+        log.info("Rotation: %s hands over to %s", old or "Unnamed host", name or "Unnamed host")
+        if self.cfg.source is not None:   # so the app and a restart agree on who's on air
+            try:
+                saved = load_config(self.cfg.source)
+                switch_host(saved, name)
+                save_config(saved)
+            except (OSError, ValueError) as e:
+                log.warning("Couldn't save the new host: %s", e)
 
     # ---------- the break ----------
 

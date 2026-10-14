@@ -2,6 +2,13 @@
 # Every key is optional; the values below are the defaults.
 # Secrets (API keys) go in .env, not here.
 
+[station]
+name = ""                 # mentioned now and then ("You're listening to ..."); "" = never
+
+[rotation]
+enabled = false           # saved hosts take turns: farewell break, then the next host's arrival
+minutes = 60              # each host's time on the mic
+
 [break]
 every_n_tracks = 3        # talk break after every N tracks
 min_played_seconds = 30   # a track counts toward N once it has played this long
