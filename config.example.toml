@@ -13,7 +13,8 @@ transition = "pause"      # pause = stop the music | duck = talk over the lowere
 duck_level = 30           # music volume while the host talks, % of normal
 fade_down_ms = 1500
 fade_up_ms = 3000
-jingle = ""               # jingle mode: "" = station chime, "sweep" = radio sweep, or a path to your own sound
+jingle_start = ""         # jingle mode, before the host: "" = built-in, "none", or your own file or folder
+jingle_end = ""           # after the host: the same ("" = a short sting); a folder plays a random sound each time
 
 [host]
 language = "en"           # "en" or "cs"; override per run with --lang

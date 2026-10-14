@@ -16,7 +16,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from .audio import JINGLES, AudioError, ClipPlayer, jingle_paths  # noqa: E402
+from .audio import AudioError, ClipPlayer, pick_jingle  # noqa: E402
 from .config import (CONFIG_DIR, DEFAULT_PERSONALITY, DEV, LANGUAGES, PROJECT_DIR, Config,  # noqa: E402
                      add_host, delete_host, load_config, save_config, switch_host, update_host,
                      voice_engine)
@@ -570,25 +570,18 @@ class Window(Adw.ApplicationWindow):
         self.s_transition = _combo("Transition", ["duck", "pause", "jingle"], c.brk.transition,
                                    ["Talk over the music (smooth)", "Pause the music",
                                     "Fade out with a jingle"])
-        own = [] if c.brk.jingle in JINGLES else [c.brk.jingle]
-        self.s_jingle = _combo("Jingle", [*JINGLES, *own], c.brk.jingle,
-                               [*JINGLES.values(), *(Path(x).name for x in own)])
-        pick = Gtk.Button(icon_name="document-open-symbolic", valign=Gtk.Align.CENTER,
-                          css_classes=["flat"], tooltip_text="Choose your own sound file…")
-        pick.connect("clicked", lambda _b: self._pick_jingle())
-        test = Gtk.Button(icon_name="media-playback-start-symbolic", valign=Gtk.Align.CENTER,
-                          css_classes=["flat"], tooltip_text="Play this jingle")
-        test.connect("clicked", lambda _b: self._play(jingle_paths(
-            self.s_jingle.items[self.s_jingle.get_selected()])[0], sample=True))
-        self.s_jingle.add_suffix(pick)
-        self.s_jingle.add_suffix(test)
+        self.s_jingle_start = self._jingle_row("Sound before the host", "start", c.brk.jingle_start,
+                                               "Built-in (chime or sweep)")
+        self.s_jingle_end = self._jingle_row("Sound after the host", "end", c.brk.jingle_end,
+                                             "Built-in (short sting)")
         self.s_duck = _spin("Music volume while talking", 0, 100, 5, c.brk.duck_level)
         self.s_duck.connect("notify::value", lambda *_: self._duck_subtitle())
         self._duck_subtitle()
         self.s_lead = _spin("Pause before song end", 200, 3000, 100, c.brk.lead_ms,
                             "milliseconds (pause mode)")
         self.s_transition.connect("notify::selected", lambda *_: self._transition_rows())
-        for w in (self.s_every, self.s_transition, self.s_duck, self.s_jingle, self.s_min, self.s_max,
+        for w in (self.s_every, self.s_transition, self.s_duck, self.s_jingle_start, self.s_jingle_end,
+                  self.s_min, self.s_max,
                   self.s_played, self.s_lead):
             g.add(w)
         self._transition_rows()
@@ -650,7 +643,8 @@ class Window(Adw.ApplicationWindow):
         mode = self.s_transition.items[self.s_transition.get_selected()]
         self.s_duck.set_visible(mode == "duck")
         self.s_lead.set_visible(mode != "duck")
-        self.s_jingle.set_visible(mode == "jingle")
+        self.s_jingle_start.set_visible(mode == "jingle")
+        self.s_jingle_end.set_visible(mode == "jingle")
         self.s_transition.set_subtitle({
             "duck": "The music fades down, the next song starts under the voice. Needs the music "
                     "on this computer; otherwise it pauses.",
@@ -658,22 +652,57 @@ class Window(Adw.ApplicationWindow):
                       "next song starts. Without the music on this computer it just pauses.",
         }.get(mode, "The music stops while the host talks."))
 
-    def _pick_jingle(self) -> None:
+    def _jingle_row(self, title: str, which: str, value: str, built_in: str) -> Adw.ComboRow:
+        """Built-in, none, or your own file or folder (a random sound from it each break)."""
+        items, labels = ["", "none"], [built_in, "No sound"]
+        if value not in items:
+            items.append(value)
+            labels.append(self._jingle_label(value))
+        row = _combo(title, items, value, labels)
+        for icon, tip, folder in (("document-open-symbolic", "Choose a sound file…", False),
+                                  ("folder-open-symbolic", "Choose a folder: a random sound each "
+                                                           "break", True)):
+            btn = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, css_classes=["flat"],
+                             tooltip_text=tip)
+            btn.connect("clicked", lambda _b, f=folder: self._pick_jingle(row, f))
+            row.add_suffix(btn)
+        test = Gtk.Button(icon_name="media-playback-start-symbolic", valign=Gtk.Align.CENTER,
+                          css_classes=["flat"], tooltip_text="Play one")
+        test.connect("clicked", lambda _b: self._play_jingle(row, which))
+        row.add_suffix(test)
+        return row
+
+    @staticmethod
+    def _jingle_label(value: str) -> str:
+        path = Path(value).expanduser()
+        return f"{path.name}/ (random)" if path.is_dir() else path.name
+
+    def _play_jingle(self, row: Adw.ComboRow, which: str) -> None:
+        sound = pick_jingle(row.items[row.get_selected()], which)
+        if sound:
+            self._play(sound, sample=True)
+
+    def _pick_jingle(self, row: Adw.ComboRow, folder: bool) -> None:
         def done(dialog, result):
             try:
-                path = dialog.open_finish(result).get_path()
+                f = (dialog.select_folder_finish if folder else dialog.open_finish)(result)
             except GLib.Error:
                 return   # cancelled
-            row, model = self.s_jingle, self.s_jingle.get_model()
-            if len(row.items) > len(JINGLES):   # replace the previous own file
+            path, model = f.get_path(), row.get_model()
+            if len(row.items) > 2:   # replace the previous own file or folder
                 row.items.pop()
-                model.remove(len(JINGLES))
+                model.remove(2)
             row.items.append(path)
-            model.append(Path(path).name)
-            row.set_selected(len(row.items) - 1)
-        audio = Gtk.FileFilter(name="Audio files")
-        audio.add_mime_type("audio/*")
-        Gtk.FileDialog(title="Choose a jingle", default_filter=audio).open(self, None, done)
+            model.append(self._jingle_label(path))
+            row.set_selected(2)
+        dialog = Gtk.FileDialog(title="Choose a folder of sounds" if folder else "Choose a sound")
+        if folder:
+            dialog.select_folder(self, None, done)
+        else:
+            audio = Gtk.FileFilter(name="Audio files")
+            audio.add_mime_type("audio/*")
+            dialog.set_default_filter(audio)
+            dialog.open(self, None, done)
 
     def _confirm_reset(self) -> None:
         dialog = Adw.AlertDialog(
@@ -736,7 +765,8 @@ class Window(Adw.ApplicationWindow):
             c.brk.lead_ms = int(self.s_lead.get_value())
             c.brk.transition = self.s_transition.items[self.s_transition.get_selected()]
             c.brk.duck_level = int(self.s_duck.get_value())
-            c.brk.jingle = self.s_jingle.items[self.s_jingle.get_selected()]
+            c.brk.jingle_start = self.s_jingle_start.items[self.s_jingle_start.get_selected()]
+            c.brk.jingle_end = self.s_jingle_end.items[self.s_jingle_end.get_selected()]
             c.tts.fallback = "piper" if self.s_fallback.get_active() else ""
             c.tts.google_monthly_char_limit = int(self.s_budget.get_value())
             c.llm.ollama_url = self.s_ollama_url.get_text().strip() or c.llm.ollama_url

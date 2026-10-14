@@ -10,7 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .audio import ClipPlayer, jingle_paths
+from .audio import ClipPlayer, pick_jingle
 from .config import CACHE_DIR, Config
 
 SESSION_START = time.time()   # break clips from this run are kept until the next run
@@ -517,7 +517,9 @@ class RadioHost:
             return
 
         expected = state.track  # the track that must stay loaded while we talk
-        intro, outro = jingle_paths(self.cfg.brk.jingle) if self._jingle else (None, None)
+        b = self.cfg.brk
+        intro, outro = ((pick_jingle(b.jingle_start, "start"), pick_jingle(b.jingle_end, "end"))
+                        if self._jingle else (None, None))
         sounds = [x for x in (intro, brk.audio, outro) if x]
         ducker = self.make_ducker(0) if fade else None   # jingle mode: fade out to silence first
         if ducker and not ducker.duck(self.cfg.brk.fade_down_ms):

@@ -1,8 +1,8 @@
-"""The built-in jingles (made by tools/make_jingles.py) and how break.jingle picks one."""
+"""The built-in jingles (made by tools/make_jingles.py) and how a break picks its sounds."""
 
 import wave
 
-from radiohost.audio import JINGLES, SOUNDS, jingle_paths
+from radiohost.audio import SOUNDS, jingle_choices, pick_jingle
 
 
 def test_built_in_sounds_are_small_valid_wavs():
@@ -15,17 +15,25 @@ def test_built_in_sounds_are_small_valid_wavs():
             assert 0.5 < w.getnframes() / w.getframerate() <= 3
 
 
-def test_jingle_paths():
-    for name in JINGLES:
-        intro, outro = jingle_paths(name)
-        assert intro.is_file() and outro.name == "sting.wav"
-    assert jingle_paths("")[0].name == "chime.wav"
-    assert jingle_paths("sweep")[0].name == "sweep.wav"
+def test_built_in_and_none():
+    assert {p.name for p in jingle_choices("", "start")} == {"chime.wav", "sweep.wav"}
+    assert [p.name for p in jingle_choices("", "end")] == ["sting.wav"]
+    assert pick_jingle("none", "start") is None
 
 
-def test_own_jingle_file_and_missing_file(tmp_path, caplog):
+def test_own_file_folder_and_missing(tmp_path, caplog):
     own = tmp_path / "mine.ogg"
     own.write_bytes(b"x")
-    assert jingle_paths(str(own)) == (own, None)        # your own sound, no sting after it
-    assert jingle_paths(str(tmp_path / "gone.mp3")) == jingle_paths("")
+    assert jingle_choices(str(own), "start") == [own]
+    folder = tmp_path / "sfx"
+    folder.mkdir()
+    for name in ("a.mp3", "b.wav", "notes.txt"):
+        (folder / name).write_bytes(b"x")
+    assert [p.name for p in jingle_choices(str(folder), "start")] == ["a.mp3", "b.wav"]
+    picks = [pick_jingle(str(folder), "start").name for _ in range(6)]
+    assert all(x != y for x, y in zip(picks, picks[1:]))   # never the same one twice in a row
+    assert jingle_choices(str(tmp_path / "gone.mp3"), "end") == jingle_choices("", "end")
     assert "not found" in caplog.text
+    for name in ("a.mp3", "b.wav"):
+        (folder / name).unlink()
+    assert jingle_choices(str(folder), "end") == jingle_choices("", "end")   # empty folder

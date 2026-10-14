@@ -343,6 +343,13 @@ def _record(host):
     return order
 
 
+@pytest.fixture(autouse=True)
+def _first_built_in_jingle(monkeypatch):
+    """Built-in start sounds are picked at random; take the first one so tests are stable."""
+    monkeypatch.setattr("radiohost.audio.random.choice", lambda xs: xs[0])
+    monkeypatch.setattr("radiohost.audio._last", {})
+
+
 def test_jingle_fades_out_then_pauses_plays_the_jingle_and_resumes(host):
     host.cfg.brk.transition = "jingle"
     host.counter = 1

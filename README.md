@@ -288,7 +288,7 @@ after 3 minutes and says what to check. Still stuck?
 |---|---|
 | **On Air** | The studio sign: grey **OFF**; green **READY** while waiting, with how many songs are left or a countdown to the break; red pulsing **ON AIR** while the host talks, with the time left. Also the on-air switch, the host and voice volume, **Break after this song**, the current song, and every break since the app opened (who said it, Song 1 → Song 2; ▶ replays one). |
 | **Host** | Everything about the host, applied immediately: language, name, personality, and saved **hosts** (pick one from the list to switch name, personality and voice together; **New Host…** creates another); the **script writer** (Claude Sonnet 5, Haiku 4.5, Opus 5, or a local Ollama model); the **voice** (volume with a ▶ test, and all Google and Piper voices for the language with ▶ samples). Each language keeps its own voice. |
-| **Settings** | Breaks (how often, the transition, the jingle with a ▶ preview or your own sound file, music volume while talking, length, when a skipped song still counts), advanced options, accounts, **Run setup again**, and **Reset everything**. |
+| **Settings** | Breaks (how often, the transition, the sounds before and after the host: built-in, your own file, or a folder of sounds played at random, music volume while talking, length, when a skipped song still counts), advanced options, accounts, **Run setup again**, and **Reset everything**. |
 | **Log** | What the app is doing, including the full text of every break and why a break was skipped. |
 | **Contact** | Version, links to the project page, bug reports, ideas (in Discussions) and updates, **Copy system info** for bug reports, and credits. |
 
@@ -311,14 +311,17 @@ the host keeps going; the Dock icon or Cmd+Tab brings it back, and Cmd+Q quits.)
 
 **Settings → Breaks → Transition → Fade out with a jingle**: near the end of the
 song the Spotify app's volume fades to silence, the music pauses (and its volume
-goes back to normal while paused), a short station jingle plays, the host talks,
-a short sting follows, and the next song starts.
+goes back to normal while paused), a sound plays, the host talks, another sound
+plays, and the next song starts.
 
 - Nothing of ours plays while Spotify is audible, so like the default pause mode
   it doesn't overlap Spotify audio.
-- **Jingle** picks a built-in sound (station chime or radio sweep, ▶ to preview)
-  or your own file (any format your audio player handles; then no sting is
-  added). A missing file falls back to the built-in chime.
+- **Sound before the host** and **Sound after the host** each take a built-in
+  sound (a chime or a radio sweep before, a short sting after), **No sound**,
+  your own file, or **a folder**: then each break plays a random sound from it,
+  never the same one twice in a row. ▶ plays one. Formats: whatever your audio
+  player handles (WAV always; MP3, OGG, FLAC usually). A missing file or empty
+  folder falls back to the built-in sound.
 - The fade needs the music on this computer (like talking over the music); with
   a phone or speaker it just pauses, still with the jingle.
 - The built-in sounds are synthesized by `tools/make_jingles.py` (no third-party

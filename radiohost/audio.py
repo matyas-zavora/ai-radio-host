@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import shlex
 import shutil
 import subprocess
@@ -12,18 +13,41 @@ log = logging.getLogger("radiohost")
 
 CANDIDATES = (["pw-play"], ["paplay"], ["mpv", "--no-video", "--really-quiet"], ["afplay"])
 SOUNDS = Path(__file__).resolve().parent / "sounds"   # made by tools/make_jingles.py
-JINGLES = {"": "Station chime", "sweep": "Radio sweep"}   # built-in break.jingle values
+AUDIO_FILES = {".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac"}
+# break.jingle_start / jingle_end: "" = built-in, "none" = silence, or your own file or folder
+BUILT_IN = {"start": ("chime.wav", "sweep.wav"), "end": ("sting.wav",)}
+_last: dict[str, Path] = {}
 
 
-def jingle_paths(setting: str) -> tuple[Path, Path | None]:
-    """(intro, outro sting) for break.jingle: a built-in name, or the user's own file (no sting)."""
-    if setting in JINGLES:
-        return SOUNDS / f"{setting or 'chime'}.wav", SOUNDS / "sting.wav"
+def jingle_choices(setting: str, which: str) -> list[Path]:
+    """Every sound the setting may play ("start" or "end" of the break)."""
+    if setting == "none":
+        return []
+    built_in = [SOUNDS / name for name in BUILT_IN[which]]
+    if not setting:
+        return built_in
     path = Path(setting).expanduser()
-    if path.is_file():
-        return path, None
-    log.warning("Jingle %s not found; using the built-in one", path)
-    return jingle_paths("")
+    if path.is_dir():
+        found = sorted(f for f in path.iterdir() if f.is_file() and f.suffix.lower() in AUDIO_FILES)
+        if found:
+            return found
+        log.warning("No sound files in %s; using the built-in ones", path)
+    elif path.is_file():
+        return [path]
+    else:
+        log.warning("Jingle %s not found; using the built-in one", path)
+    return built_in
+
+
+def pick_jingle(setting: str, which: str) -> Path | None:
+    """A random sound for this break, not the same one as last time if there's a choice."""
+    choices = jingle_choices(setting, which)
+    if len(choices) > 1:
+        choices = [c for c in choices if c != _last.get(which)]
+    if not choices:
+        return None
+    _last[which] = random.choice(choices)
+    return _last[which]
 
 
 class AudioError(Exception):

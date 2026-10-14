@@ -37,7 +37,8 @@ class BreakConfig:
     duck_level: int = 30           # music volume while the host talks, % of the original
     fade_down_ms: int = 1500
     fade_up_ms: int = 3000
-    jingle: str = ""               # "" / "sweep" = built-in sound, or a path to your own file
+    jingle_start: str = ""         # "" = built-in, "none", or your own sound file or folder (random)
+    jingle_end: str = ""           # the same, after the host (built-in: a short sting)
 
 
 @dataclass
