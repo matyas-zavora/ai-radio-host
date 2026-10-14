@@ -757,9 +757,8 @@ class Window(Adw.ApplicationWindow):
             "Hosts take turns." if r.get_active() else "One host stays on."))
         self.rot_minutes = _spin("Every N minutes", 5, 600, 5, c.rotation.minutes,
                                  "Each host's time on the mic, then the next one takes over")
-        self.rot_minutes.connect("notify::value", lambda r, _p: self._update_and_apply(
-            lambda cfg: setattr(cfg.rotation, "minutes", int(r.get_value())),
-            f"Hosts swap every {int(r.get_value())} minutes."))
+        self._rot_save = 0
+        self.rot_minutes.connect("notify::value", lambda *_: self._on_rot_minutes())
         for w in (self.st_name, self.rot_switch, self.rot_minutes):
             g.add(w)
         page.add(g)
@@ -1121,6 +1120,19 @@ class Window(Adw.ApplicationWindow):
         lang = self._lang()
         name = cfg.tts.voice_for(lang)
         self._preview(btn, voice_catalog.Voice(voice_engine(name), name, name, ""), lang)
+
+    def _on_rot_minutes(self) -> None:
+        """Save once the spinner settles, not on every click (each save restarts the host)."""
+        if self._rot_save:
+            GLib.source_remove(self._rot_save)
+
+        def save():
+            self._rot_save = 0
+            minutes = int(self.rot_minutes.get_value())
+            self._update_and_apply(lambda c: setattr(c.rotation, "minutes", minutes),
+                                   f"Hosts swap every {minutes} minutes.")
+            return False
+        self._rot_save = GLib.timeout_add(800, save)
 
     def _volume_scale(self) -> Gtk.Scale:
         """A volume slider; every slider shares one adjustment, so they move together."""
