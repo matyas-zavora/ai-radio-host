@@ -121,9 +121,12 @@ def host(monkeypatch):
     h.generated = []
     h.last_state, h.history, h._stop = None, [], threading.Event()
     h.talking, h.force_break = None, False
+    h.on_mic_since, h.arriving_from, h.handover_to, h.handovers = loop_mod.time.monotonic(), None, None, 0
+    h.kinds = []
 
-    def generate(nxt, prev):
+    def generate(nxt, prev, kind="", other=""):
         h.generated.append(nxt)
+        h.kinds.append((kind, other, h.cfg.host.name))
         return Break(nxt, f"intro {nxt.title}", Path("/dev/null"), seconds=20)
     h.generate = generate
     h.ducker = FakeDucker(player)
@@ -233,7 +236,7 @@ def test_empty_queue_skips_and_keeps_counter(host):
 
 
 def test_generation_failure_keeps_music(host):
-    def boom(nxt, prev):
+    def boom(nxt, prev, *_):
         raise RuntimeError("LLM down")
     host.generate = boom
     host.counter = 1
@@ -327,3 +330,123 @@ def test_break_now_shows_time_not_songs(host):
     play_through(host, end=1_000)
     host.request_break()
     assert host.break_eta()[0] == "ms"
+
+
+# ---------- DJ rotation ----------
+
+@pytest.fixture
+def station(host, monkeypatch):
+    """Three saved hosts, rotation on, a break after every song, no real writer/TTS/config."""
+    c = host.cfg
+    c.brk.every_n_tracks = 1
+    c.llm.provider = "ollama"   # building a ScriptWriter must not need an API key
+    c.host.profiles = {"A": "a", "B": "b", "C": "c"}
+    c.host.name, c.host.personality = "A", "a"
+    c.rotation.enabled, c.rotation.minutes = True, 60
+    return host
+
+
+def song(h, n):
+    next_track(h, n)
+    play_through(h)
+
+
+def test_rotation_farewell_then_arrival_then_normal(station):
+    h = station
+    play_through(h)                                   # break before the hour is up: normal
+    h.on_mic_since -= 61 * 60                         # an hour on the mic
+    song(h, 2)                                        # farewell by A, naming B
+    assert h.kinds == [("", "", "A"), ("farewell", "B", "A")]
+    assert h.cfg.host.name == "B"                     # took over right after the farewell played
+    song(h, 3)
+    assert h.kinds[-1] == ("arrival", "A", "B")
+    song(h, 4)
+    assert h.kinds[-1] == ("", "", "B")
+    assert h.handovers == 1
+
+
+def test_rotation_wraps_around(station):
+    h = station
+    for n, (outgoing, incoming) in enumerate([("A", "B"), ("B", "C"), ("C", "A")]):
+        h.on_mic_since -= 61 * 60
+        song(h, 10 * n + 1)                           # farewell
+        assert h.kinds[-1] == ("farewell", incoming, outgoing)
+        song(h, 10 * n + 2)                           # arrival
+        assert h.kinds[-1] == ("arrival", outgoing, incoming)
+    assert h.cfg.host.name == "A"
+
+
+def test_rotation_off_with_one_host(station):
+    h = station
+    h.cfg.host.profiles = {"A": "a"}
+    h.on_mic_since -= 61 * 60
+    song(h, 2)
+    assert h.kinds[-1] == ("", "", "A")
+
+
+def test_skipped_farewell_is_written_again(station):
+    h = station
+    h.on_mic_since -= 61 * 60
+    h.spotify.next["spotify:track:1"] = None          # empty queue: no break
+    play_through(h)
+    assert h.cfg.host.name == "A"
+    song(h, 2)
+    assert h.kinds == [("farewell", "B", "A")] and h.cfg.host.name == "B"
+
+
+def test_regenerated_break_keeps_its_kind(station):
+    h = station
+    h.on_mic_since -= 61 * 60
+    play_through(h, end=5_000)                        # farewell written for song 2
+    h.on_mic_since = loop_mod.time.monotonic()        # the timer no longer says it's due
+    h.spotify.next["spotify:track:1"] = T(9)
+    play_through(h, start=5_000)                      # queue changed: rewritten, still a farewell
+    assert [k[0] for k in h.kinds] == ["farewell", "farewell"]
+    assert h.cfg.host.name == "B"
+
+
+def test_manual_handover_and_target_change(station):
+    h = station
+    h.cfg.rotation.enabled = False
+    h.request_handover("B")
+    play_through(h, end=5_000)                        # farewell to B written
+    h.request_handover("C")                           # changed my mind: rewritten for C
+    play_through(h, start=5_000)
+    assert h.kinds == [("farewell", "B", "A"), ("farewell", "C", "A")]
+    assert h.cfg.host.name == "C" and h.handover_to is None
+    song(h, 2)
+    assert h.kinds[-1] == ("arrival", "A", "C")
+
+
+def test_manual_handover_cancelled(station):
+    h = station
+    h.cfg.rotation.enabled = False
+    h.request_handover("B")
+    play_through(h, end=5_000)
+    h.request_handover("A")                           # the current host: cancel
+    assert h.handover_to is None
+    play_through(h, start=5_000)
+    assert h.kinds[-1] == ("", "", "A") and h.cfg.host.name == "A"
+
+
+def test_handover_too_late_for_farewell_skips_that_break(station):
+    h = station
+    h.request_handover("B")
+    play_through(h, end=50_000)                       # farewell to B ready
+    h.request_handover("C")                           # too late to rewrite
+    play_through(h, start=50_000)
+    assert "too late" in h.plan.cancelled and h.cfg.host.name == "A"
+    song(h, 2)
+    assert h.kinds[-1] == ("farewell", "C", "A")
+
+
+def test_handover_saves_the_new_host_and_voice(station, tmp_path):
+    from radiohost.config import load_config, save_config
+    h = station
+    h.cfg.host.voices = {"en": {"B": "en_US-amy-medium"}}
+    h.cfg.source = save_config(h.cfg, tmp_path / "config.toml")
+    h.request_handover("B")
+    play_through(h)
+    saved = load_config(h.cfg.source)
+    assert saved.host.name == "B" and saved.tts.voice_for("en") == "en_US-amy-medium"
+    assert h.cfg.tts.voice_for("en") == "en_US-amy-medium"

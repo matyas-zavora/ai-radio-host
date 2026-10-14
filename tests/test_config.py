@@ -80,3 +80,11 @@ def test_each_host_keeps_its_own_voice(tmp_path):
     save_config(cfg, path)
     cfg = load_config(path)
     assert cfg.host.voices["en"] == {"Sunny Brooks": "en-US-Chirp3-HD-Achernar"}
+
+
+def test_station_and_rotation_round_trip(tmp_path):
+    cfg = Config()
+    assert (cfg.station.name, cfg.rotation.enabled, cfg.rotation.minutes) == ("", False, 60)
+    cfg.station.name, cfg.rotation.enabled, cfg.rotation.minutes = 'Segue "FM"', True, 45
+    again = load_config(save_config(cfg, tmp_path / "config.toml"))
+    assert (again.station.name, again.rotation.enabled, again.rotation.minutes) == ('Segue "FM"', True, 45)

@@ -150,6 +150,7 @@ class Window(Adw.ApplicationWindow):
         self._sample_playing, self._sample_gen = False, 0   # voice samples, stopped on switching
         self.history_rows: list[Gtk.Widget] = []
         self.history_len = (0, 0)
+        self._handovers_seen = 0
 
         self.toasts = Adw.ToastOverlay()
         stack = Adw.ViewStack()
@@ -297,6 +298,14 @@ class Window(Adw.ApplicationWindow):
                                       justify=Gtk.Justification.CENTER,
                                       css_classes=["dim-label", "onair-caption"])
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=24, margin_bottom=12)  # room for the glow
+        # who's on the mic (follows rotation and handovers when the new host actually takes over)
+        self.mic_label = Gtk.Label(halign=Gtk.Align.CENTER, css_classes=["title-4"])
+        self.mic_next = Gtk.Label(halign=Gtk.Align.CENTER, visible=False,
+                                  css_classes=["dim-label", "caption"])
+        mic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_bottom=20)  # glow room
+        mic.append(self.mic_label)
+        mic.append(self.mic_next)
+        box.append(mic)
         box.append(self.sign)
         box.append(self.sign_caption)
         self.break_btn = Gtk.Button(label="Break after this song", halign=Gtk.Align.CENTER,
@@ -314,7 +323,7 @@ class Window(Adw.ApplicationWindow):
         # quick host switch; the same list as on the Host tab
         self.oa_drop = Gtk.DropDown(valign=Gtk.Align.CENTER)
         self.oa_drop.connect("notify::selected", lambda d, _p: self._on_host_changed(d))
-        host_row = Adw.ActionRow(title="Host")
+        self.oa_host = host_row = Adw.ActionRow(title="Host")
         host_row.add_suffix(self.oa_drop)
         vol_row = Adw.ActionRow(title="Voice volume")
         vol_row.add_suffix(self._volume_scale())
@@ -432,6 +441,23 @@ class Window(Adw.ApplicationWindow):
             self.row_count.set_subtitle(f"{min(host.counter, n)} / {n} songs")
             status = host.plan_status() or ("—" if host.counter + 1 < n else "waiting…")
             self.row_next.set_subtitle(GLib.markup_escape_text(status))
+            if host.handovers != self._handovers_seen:   # rotation: another host took the mic
+                self._handovers_seen = host.handovers
+                if host.handovers:
+                    self.cfg = load_config()
+                    self._show_host()
+                    self._load_voices()
+        pending = host.handover_to if running else None
+        subtitle = "" if pending is None else f"Next: {pending or 'Unnamed host'}"
+        for row in (self.h_host, self.oa_host):
+            if row.get_subtitle() != subtitle:
+                row.set_subtitle(subtitle)
+        mic = f"On the mic: {(host.cfg if running else self.cfg).host.name or 'Unnamed host'}"
+        if self.mic_label.get_label() != mic:
+            self.mic_label.set_label(mic)
+        if self.mic_next.get_label() != subtitle:
+            self.mic_next.set_label(subtitle)
+            self.mic_next.set_visible(bool(subtitle))
         entries = list(self.app.history)
         # rebuild on a new break, and when a break's audio is ready (adds its ▶ button)
         if (len(entries), sum(bool(e["audio"]) for e in entries)) != self.history_len:
@@ -450,6 +476,8 @@ class Window(Adw.ApplicationWindow):
             row.set_subtitle_lines(0)
             row.set_title_lines(2)
             facts = Gtk.Label(label=f"{e['facts']} fact{'s' if e['facts'] != 1 else ''}", css_classes=["dim-label", "caption"])
+            if e.get("kind"):
+                row.add_suffix(Gtk.Label(label=e["kind"].capitalize(), css_classes=["accent", "caption"]))
             row.add_suffix(facts)
             if e.get("audio") and Path(e["audio"]).exists():
                 btn = Gtk.Button(icon_name="media-playback-start-symbolic", valign=Gtk.Align.CENTER,
@@ -716,6 +744,26 @@ class Window(Adw.ApplicationWindow):
         c = self.cfg
         page = Adw.PreferencesPage()
 
+        # 0. the station: its name and the hosts taking turns
+        g = Adw.PreferencesGroup(title="Station")
+        self.st_name = Adw.EntryRow(title="Station name (optional)", text=c.station.name,
+                                    show_apply_button=True)
+        self.st_name.connect("apply", lambda *_: self._update_and_apply(
+            lambda cfg: setattr(cfg.station, "name", self.st_name.get_text().strip()),
+            "Station saved."))
+        self.rot_switch = Adw.SwitchRow(title="Rotate hosts", active=c.rotation.enabled)
+        self.rot_switch.connect("notify::active", lambda r, _p: self._update_and_apply(
+            lambda cfg: setattr(cfg.rotation, "enabled", r.get_active()),
+            "Hosts take turns." if r.get_active() else "One host stays on."))
+        self.rot_minutes = _spin("Every N minutes", 5, 600, 5, c.rotation.minutes,
+                                 "Each host's time on the mic, then the next one takes over")
+        self.rot_minutes.connect("notify::value", lambda r, _p: self._update_and_apply(
+            lambda cfg: setattr(cfg.rotation, "minutes", int(r.get_value())),
+            f"Hosts swap every {int(r.get_value())} minutes."))
+        for w in (self.st_name, self.rot_switch, self.rot_minutes):
+            g.add(w)
+        page.add(g)
+
         # 1. which host is on air
         g = Adw.PreferencesGroup(title="Hosts", description="Each host has their own name, "
                                                              "personality and voice.")
@@ -822,6 +870,9 @@ class Window(Adw.ApplicationWindow):
             drop.set_model(names)
             drop.set_selected(drop.items.index(host.name))
         self.h_delete.set_sensitive(len(host.profiles) > 1)
+        self.rot_switch.set_sensitive(len(host.profiles) > 1)
+        self.rot_switch.set_subtitle("" if len(host.profiles) > 1 else
+                                     "Needs at least two hosts: add one with New Host…")
         label = host.name or "Unnamed host"
         self.g_host.set_title(label)
         self.g_host.set_description(f"Changes apply right away. Tick a voice for {label}, ▶ to hear "
@@ -838,6 +889,15 @@ class Window(Adw.ApplicationWindow):
             return
         self._stop_sample()
         name = drop.items[drop.get_selected()]
+        if self.app.running:   # on air: hand over with a farewell and an arrival break
+            host = self.app.host
+            if name != host.cfg.host.name or host.handover_to is not None:
+                host.request_handover(name)
+                self.toast(f"{name or 'Unnamed host'} stays on the mic." if host.handover_to is None
+                           else f"{name or 'Unnamed host'} takes over after the next break.")
+            # the dropdowns keep showing who's on the mic; "Next: …" shows the handover
+            GLib.idle_add(lambda: self._fill_hosts() and False)
+            return
         if name == load_config().host.name:
             return
         self._update_and_apply(lambda c: switch_host(c, name),
@@ -1243,6 +1303,10 @@ class App(Adw.Application):
                 self.window.toast(f"Couldn't apply: {error}")
         else:
             self.host.counter, self.host.force_break = old.counter, old.force_break
+            if self.host.cfg.host.name == old.cfg.host.name:   # same host: the rotation goes on
+                self.host.on_mic_since, self.host.arriving_from = old.on_mic_since, old.arriving_from
+                if old.handover_to in self.host.cfg.host.profiles:
+                    self.host.handover_to = old.handover_to
             log.info("Applied new settings")
         return False
 
