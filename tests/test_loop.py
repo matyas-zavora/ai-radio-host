@@ -361,7 +361,7 @@ def test_jingle_fades_out_then_pauses_plays_the_jingle_and_resumes(host):
     (fade, pos), *rest = order
     assert fade == "fade"
     # the fade ends where pause mode would pause: lead_ms before the end
-    assert 60_000 - pos == pytest.approx(host.cfg.brk.lead_ms + host.cfg.brk.fade_down_ms, abs=250)
+    assert 60_000 - pos == pytest.approx(host.cfg.brk.lead_ms + host.cfg.brk.fade_down_ms + loop_mod.JINGLE_MARGIN_MS, abs=250)
     assert rest == ["pause", ("restore", 0), "chime.wav", "null", "sting.wav", "play"]
     next_track(host, 2)
     assert host.counter == 0
@@ -405,12 +405,28 @@ def test_user_pausing_during_the_fade_skips_the_break(host):
     assert host.clip.started == [] and host.player.calls == []
 
 
+def test_song_ending_by_itself_during_the_fade_still_gets_its_break(host):
+    host.cfg.brk.transition = "jingle"
+    host.counter = 1
+    order = _record(host)
+    duck = host.ducker.duck
+
+    def fade_while_the_song_ends(ms):
+        duck(ms)
+        host.player.track, host.player.pos = T(2), 400   # the player moved on by itself
+        return True
+    host.ducker.duck = fade_while_the_song_ends
+    play_through(host)
+    assert host.player.calls[:2] == ["pause", "seek_start"]   # song 2 back to its start
+    assert order[-4:] == ["chime.wav", "null", "sting.wav", "play"]
+
+
 def test_break_eta_in_jingle_mode_counts_to_the_fade(host):
     host.cfg.brk.transition = "jingle"
     host.counter = 1
     play_through(host, end=30_000)
     b = host.cfg.brk
-    assert host.break_eta() == ("ms", 30_000 - b.lead_ms - b.fade_down_ms)
+    assert host.break_eta() == ("ms", 30_000 - b.lead_ms - b.fade_down_ms - loop_mod.JINGLE_MARGIN_MS)
 
 
 # ---------- DJ rotation ----------

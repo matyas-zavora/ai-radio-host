@@ -28,6 +28,7 @@ TICK = 0.25                 # seconds between player polls
 RECHECK_AT_MS = 30_000      # re-read the queue this long before the end (time to regenerate)
 FINAL_CHECK_AT_MS = 8_000   # last queue check; a mismatch after this skips the break
 MIN_REGEN_MS = 15_000       # don't start regenerating with less time left than this
+JINGLE_MARGIN_MS = 700      # jingle mode: the fade ends this much earlier than pause mode would pause
 LATE_BREAK_MS = 4_000       # missed the pre-end pause? still break if the new song is this fresh
 
 
@@ -218,7 +219,9 @@ class RadioHost:
         b = self.cfg.brk
         if self._ducking:
             return b.max_seconds * 500 + b.fade_down_ms
-        return b.lead_ms + (b.fade_down_ms if self._jingle else 0)  # the fade ends at lead_ms
+        # jingle mode: the fade ends a little before lead_ms, so a player whose position runs
+        # slightly behind doesn't reach the next song while we fade
+        return b.lead_ms + (b.fade_down_ms + JINGLE_MARGIN_MS if self._jingle else 0)
 
     def _final_at(self) -> int:
         return max(FINAL_CHECK_AT_MS, self._lead_ms() + 4000)
@@ -584,6 +587,12 @@ class RadioHost:
                 return
             time.sleep(0.2)
 
+    def _state_or_none(self) -> PlayerState | None:
+        try:
+            return self.player.state()
+        except PlayerUnavailable:
+            return None
+
     def _still_playing(self, expected: Track) -> bool:
         try:
             s = self.player.state()
@@ -640,8 +649,13 @@ class RadioHost:
             ducker = None   # the stream vanished: just pause
         try:
             if ducker and not self._still_playing(expected):
-                log.info("You paused or changed the song during the fade; skipping the break")
-                return
+                now = self._state_or_none()
+                if not (now and now.playing and now.track and now.track.same_as(brk.next)
+                        and now.position_ms < LATE_BREAK_MS):
+                    log.info("You paused or changed the song during the fade; skipping the break")
+                    return
+                log.info("The song ended during the fade; breaking at the start of %s", brk.next)
+                late, expected = True, now.track
             self.player.pause()
             if late:
                 self.player.seek_start()
