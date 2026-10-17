@@ -11,8 +11,9 @@ NEXT = Track("Bohemian Rhapsody - Remastered 2011", ("Queen",), "A Night At The 
 PREV = Track("The Days - NOTION Extended Remix", ("Chrystal", "NOTION", "NOTION"))
 
 
-def writer(lang="en"):
-    return ScriptWriter(LLMConfig(provider="ollama"), HostConfig(language=lang), BreakConfig())
+def writer(lang="en", station=""):
+    return ScriptWriter(LLMConfig(provider="ollama"), HostConfig(language=lang), BreakConfig(),
+                        station)
 
 
 def test_prompt_contains_no_spotify_data():
@@ -41,3 +42,27 @@ def test_unknown_or_unfillable_placeholder_fails():
 def test_prompt_has_local_time():
     prompt = writer().build_prompt(Facts([]), has_previous=False, now=datetime(2026, 10, 16, 21, 4))
     assert "Friday 21:04 (evening)" in prompt
+
+
+def test_station_name_only_when_set():
+    assert "Segue FM" in writer(station="Segue FM").system
+    assert "any station name" in writer().system
+    assert "STATION" in writer().build_prompt(Facts([]), False, station=True)
+    assert "STATION" not in writer().build_prompt(Facts([]), False)
+
+
+def test_time_of_day_is_not_forbidden():
+    assert "time of day" not in writer().system
+
+
+def test_farewell_and_arrival_prompts_name_hosts_but_no_spotify_data():
+    facts = Facts([])
+    farewell = writer().build_prompt(facts, True, kind="farewell", other_host="Nora")
+    arrival = writer().build_prompt(facts, True, kind="arrival", other_host="Felix")
+    assert "LAST BREAK" in farewell and "Nora" in farewell and "goodbye" in farewell
+    assert "FIRST BREAK" in arrival and "Felix" in arrival and "introduce yourself" in arrival
+    assert "LAST BREAK" not in writer().build_prompt(facts, True)
+    for prompt in (farewell, arrival):
+        assert "LOCAL TIME" in prompt and "{song}" in prompt
+        for spotify_value in ("Bohemian", "Queen", "spotify:track", "The Days"):
+            assert spotify_value not in prompt

@@ -105,6 +105,18 @@ def _remember_host_voices(cfg: "Config") -> None:
 
 
 @dataclass
+class StationConfig:
+    name: str = ""                 # "" = the host never mentions a station
+    every: int = 4                 # say the name every Nth break (and in every handover)
+
+
+@dataclass
+class RotationConfig:
+    enabled: bool = False          # hosts take turns, in saved-host order
+    minutes: int = 60              # each host's time on the mic
+
+
+@dataclass
 class LLMConfig:
     provider: str = "anthropic"    # anthropic | ollama
     model: str = "claude-sonnet-5"
@@ -157,6 +169,8 @@ class Config:
     tts: TTSConfig = field(default_factory=TTSConfig)
     player: PlayerConfig = field(default_factory=PlayerConfig)
     updates: UpdatesConfig = field(default_factory=UpdatesConfig)
+    station: StationConfig = field(default_factory=StationConfig)
+    rotation: RotationConfig = field(default_factory=RotationConfig)
     audio_command: str = ""        # "" = auto (pw-play, paplay, mpv, afplay)
     audio_volume: int = 100        # host voice volume, 0-100 %
     spotify_client_id: str = ""
@@ -193,6 +207,8 @@ def load_config(path: Path | None = None) -> Config:
             _apply(cfg.llm, data.get("llm", {}), "llm.")
             _apply(cfg.player, data.get("player", {}), "player.")
             _apply(cfg.updates, data.get("updates", {}), "updates.")
+            _apply(cfg.station, data.get("station", {}), "station.")
+            _apply(cfg.rotation, data.get("rotation", {}), "rotation.")
             tts = dict(data.get("tts", {}))
             google = tts.pop("google", {})
             piper = tts.pop("piper", {})
@@ -243,6 +259,8 @@ def save_config(cfg: Config, path: Path | None = None) -> Path:
     _remember_host_voices(cfg)
     t = cfg.tts
     sections = {
+        "station": vars(cfg.station),
+        "rotation": vars(cfg.rotation),
         "break": vars(cfg.brk),
         "host": {k: v for k, v in vars(cfg.host).items() if k not in ("profiles", "voices")},
         "host.profiles": cfg.host.profiles,
