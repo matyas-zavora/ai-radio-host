@@ -40,9 +40,9 @@ with real facts about the song and the artist. Then the music carries on.
 - **A real app.** GTK4 window with a studio ON AIR sign, a tray icon, a voice
   picker with samples, and a setup wizard that does the configuration for you.
 - **Three transitions.** By default the music **pauses** while the host talks.
-  **Fade out with a jingle** fades the song out, plays a station jingle, the
-  host talks, a short sting, and the next song starts (see
-  [Fade out with a jingle](#fade-out-with-a-jingle)). Optionally the host can
+  A **jingle break** fades the song out, plays a station jingle, the host talks
+  over quiet music, a short sting, and the next song fades in (see
+  [Jingle break](#jingle-break)). Optionally the host can
   **talk over the music**: it fades down at the end of
   the song, the next song starts quietly under the voice, and the music fades
   back up (see [Talking over the music](#talking-over-the-music)).
@@ -307,18 +307,20 @@ you close the window while on air, the app asks whether to keep running in the
 background. (On macOS there's no tray: Cmd+W or the close button hides the window and
 the host keeps going; the Dock icon or Cmd+Tab brings it back, and Cmd+Q quits.)
 
-## Fade out with a jingle
+## Jingle break
 
-**Settings → Breaks → Transition → Fade out with a jingle**: near the end of the
-song the Spotify app's volume fades to silence, the music pauses (and its volume
-goes back to normal while paused), a sound plays, the host talks, another sound
-plays, and the next song starts.
+**Settings → Breaks → Transition → Jingle break**: a jingle, the host over quiet
+music, another jingle, then the next song.
 
+- **Fade** on (the default): near the end of the song the Spotify app's volume
+  fades to silence, the music pauses, the break plays, and the next song fades
+  back in. Off: the song plays to its natural end, the break plays, and the next
+  song starts normally.
 - Nothing of ours plays while Spotify is audible, so like the default pause mode
   it doesn't overlap Spotify audio.
 - **Sound before the host** and **Sound after the host** each take a built-in
   sound (a chime or a radio sweep before, a short sting after), **No sound**,
-  your own file, or **a folder**: then each break plays a random sound from it,
+  **Station ID** (see below), your own file, or **a folder**: then each break plays a random sound from it,
   never the same one twice in a row. ▶ plays one. Formats: whatever your audio
   player handles (WAV always; MP3, OGG, FLAC usually). A missing file or empty
   folder falls back to the built-in sound.
@@ -355,7 +357,7 @@ voices, three slogans and two openings, in the host's language (English or Czech
 - **Changing the station name, how it's said or the host's language makes new
   ones** (only while Station ID is picked). If the voice reads the name wrong,
   spell it the way it sounds in **How the station IDs say it** (e.g. "Segway F M!").
-- They only play in this transition (fade out with a jingle).
+- They only play in this transition (jingle break).
 
 ## Station & DJ rotation
 

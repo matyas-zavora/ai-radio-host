@@ -129,7 +129,7 @@ class RadioHost:
         if self._ducking and not (p and p.pause_instead):
             seconds = p.ready.seconds if p and p.ready else self.cfg.brk.max_seconds
             lead = seconds * 500 + self.cfg.brk.fade_down_ms
-        elif self._jingle and not (p and p.pause_instead):
+        elif self._jingle_fade and not (p and p.pause_instead):
             lead = self._lead_ms()   # counts to the start of the fade-out
         else:
             lead = self.cfg.brk.lead_ms
@@ -227,6 +227,11 @@ class RadioHost:
     def _jingle(self) -> bool:
         return self.cfg.brk.transition == "jingle"
 
+    @property
+    def _jingle_fade(self) -> bool:
+        """Jingle mode with the fades: out before the break, the next song back in after."""
+        return self._jingle and self.cfg.brk.jingle_fade
+
     def _lead_ms(self) -> int:
         """Worst-case time before the song's end at which the break starts."""
         b = self.cfg.brk
@@ -234,7 +239,7 @@ class RadioHost:
             return b.max_seconds * 500 + b.fade_down_ms
         # jingle mode: the fade ends a little before lead_ms, so a player whose position runs
         # slightly behind doesn't reach the next song while we fade
-        return b.lead_ms + (b.fade_down_ms + JINGLE_MARGIN_MS if self._jingle else 0)
+        return b.lead_ms + (b.fade_down_ms + JINGLE_MARGIN_MS if self._jingle_fade else 0)
 
     def _final_at(self) -> int:
         return max(FINAL_CHECK_AT_MS, self._lead_ms() + 4000)
@@ -317,7 +322,7 @@ class RadioHost:
                     self.do_transition(state, brk)
                     self._after_break(p)
                     return
-        if self._jingle and not p.pause_instead and brk and p.verified \
+        if self._jingle_fade and not p.pause_instead and brk and p.verified \
                 and state.remaining_ms <= self._lead_ms():
             if self.dry_run or self.make_ducker(0).available():
                 self.do_break(state, brk, fade=True)
@@ -660,6 +665,7 @@ class RadioHost:
         ducker = self.make_ducker(0) if fade else None   # jingle mode: fade out to silence first
         if ducker and not ducker.duck(self.cfg.brk.fade_down_ms):
             ducker = None   # the stream vanished: just pause
+        quiet = False       # paused at silence: the next song fades back in after the break
         try:
             if ducker and not self._still_playing(expected):
                 now = self._state_or_none()
@@ -672,12 +678,23 @@ class RadioHost:
             self.player.pause()
             if late:
                 self.player.seek_start()
+            quiet = ducker is not None
         except PlayerUnavailable as e:
             log.warning("Could not pause (%s); skipping break", e)
             return
         finally:
-            if ducker:
-                ducker.restore(0)   # while paused, so the next song starts at normal volume
+            if ducker and not quiet:
+                ducker.restore(0)   # skipped: the volume back to normal right away
+        faded_in = False
+        try:
+            faded_in = self._talk(brk, sounds, expected, late, ducker)
+        finally:
+            if ducker and not faded_in:
+                ducker.restore(0)   # never leave the music silent (you pressed play, we quit…)
+
+    def _talk(self, brk: Break, sounds: list, expected: Track, late: bool, ducker) -> bool:
+        """Play the break's sounds while paused, then resume. True if the next song was faded
+        back in (jingle mode with fades)."""
         log.info("ON AIR: introducing %s", brk.next)
         # how long each sound plays (jingles can be MP3 etc.); the countdown is reset at the
         # start of each one, so gaps between them don't add up
@@ -700,21 +717,24 @@ class RadioHost:
 
         self.last_break_for = None if late else brk.next
         if user_took_over:
-            return
+            return False
         for attempt in range(3):
             try:
                 s = self.player.state()
                 if s is not None and s.status == "Paused" and s.track.same_as(expected):
                     self.player.play()
-                if ducker:   # a player that opens a new stream on play gets the volume too
-                    time.sleep(0.5)
-                    ducker.hold()
+                if ducker:
+                    for _ in range(8):   # a player that opens a new stream on play: keep it silent
+                        time.sleep(0.06)
+                        ducker.hold()
+                    ducker.restore(self.cfg.brk.fade_up_ms)   # and fade the next song in
                 log.info("Back to the music")
-                return
+                return ducker is not None
             except PlayerUnavailable as e:
                 log.warning("Resume attempt %d failed: %s", attempt + 1, e)
                 time.sleep(1)
         log.error("Could not resume playback — press play in Spotify")
+        return False
 
 
 def _fmt(ms: int) -> str:

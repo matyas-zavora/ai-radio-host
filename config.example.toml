@@ -24,6 +24,7 @@ fade_down_ms = 1500
 fade_up_ms = 3000
 jingle_start = ""         # jingle mode, before the host: "" = built-in, "none", "station-id", or your own file or folder
 jingle_end = ""           # after the host: the same ("" = a short sting); a folder plays a random sound each time
+jingle_fade = true        # jingle mode: fade the song out before the break and the next one in after
 bed = ""                  # jingle mode, music under the host: "" = built-in (house, bright house, disco at random), "none"
 bed_level = 14            # its volume, % of the voice's peak
 

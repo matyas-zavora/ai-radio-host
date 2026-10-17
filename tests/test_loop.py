@@ -362,7 +362,9 @@ def test_jingle_fades_out_then_pauses_plays_the_jingle_and_resumes(host):
     assert fade == "fade"
     # the fade ends where pause mode would pause: lead_ms before the end
     assert 60_000 - pos == pytest.approx(host.cfg.brk.lead_ms + host.cfg.brk.fade_down_ms + loop_mod.JINGLE_MARGIN_MS, abs=250)
-    assert rest == ["pause", ("restore", 0), "chime.wav", "null", "sting.wav", "play"]
+    # silent while paused; the next song fades back in after the break
+    assert rest == ["pause", "chime.wav", "null", "sting.wav", "play",
+                    ("restore", host.cfg.brk.fade_up_ms)]
     next_track(host, 2)
     assert host.counter == 0
 
@@ -418,7 +420,31 @@ def test_song_ending_by_itself_during_the_fade_still_gets_its_break(host):
     host.ducker.duck = fade_while_the_song_ends
     play_through(host)
     assert host.player.calls[:2] == ["pause", "seek_start"]   # song 2 back to its start
-    assert order[-4:] == ["chime.wav", "null", "sting.wav", "play"]
+    assert order[-5:] == ["chime.wav", "null", "sting.wav", "play", ("restore", 3000)]
+
+
+def test_jingle_without_fade_plays_to_the_end_and_starts_the_next_song_normally(host):
+    host.cfg.brk.transition, host.cfg.brk.jingle_fade = "jingle", False
+    host.counter = 1
+    order = _record(host)
+    play_through(host)
+    assert order == ["pause", "chime.wav", "null", "sting.wav", "play"]   # no fades at all
+    assert 60_000 - host.player.pos <= host.cfg.brk.lead_ms                # paused at the end
+    host.cfg.brk.jingle_fade = True
+    assert host._lead_ms() > host.cfg.brk.lead_ms
+
+
+def test_music_comes_back_if_you_press_play_during_a_faded_break(host):
+    host.cfg.brk.transition = "jingle"
+    host.counter = 1
+    order = _record(host)
+
+    def user(p):
+        if p.calls == ["pause"] and host.clip.started:
+            p.status = "Playing"
+    host.player.on_state = user
+    play_through(host)
+    assert order[-1] == ("restore", 0)                            # at once, not silent
 
 
 def test_break_eta_in_jingle_mode_counts_to_the_fade(host):
@@ -573,5 +599,5 @@ def test_jingle_mode_with_station_ids_plays_one_before_the_host(host):
     host.counter = 1
     order = _record(host)
     play_through(host)
-    assert order[3].endswith(".mp3") and order[3].startswith("en-")   # a Segue FM ID, English
-    assert order[4:] == ["null", "sting.wav", "play"]
+    assert order[2].endswith(".mp3") and order[2].startswith("en-")   # a Segue FM ID, English
+    assert order[3:] == ["null", "sting.wav", "play", ("restore", 3000)]

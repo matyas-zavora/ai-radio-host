@@ -598,7 +598,11 @@ class Window(Adw.ApplicationWindow):
                               "seconds played (skips before that don't count)")
         self.s_transition = _combo("Transition", ["duck", "pause", "jingle"], c.brk.transition,
                                    ["Talk over the music (smooth)", "Pause the music",
-                                    "Fade out with a jingle"])
+                                    "Jingle break"])
+        self.s_jingle_fade = Adw.SwitchRow(title="Fade", active=c.brk.jingle_fade,
+                                           subtitle="Fade the song out before the break and "
+                                                    "the next one in after it")
+        self.s_jingle_fade.connect("notify::active", lambda *_: self._transition_rows())
         self.s_jingle_start = self._jingle_row("Sound before the host", "start", c.brk.jingle_start,
                                                "Built-in (chime or sweep)")
         self.s_jingle_end = self._jingle_row("Sound after the host", "end", c.brk.jingle_end,
@@ -618,7 +622,8 @@ class Window(Adw.ApplicationWindow):
         self.s_lead = _spin("Pause before song end", 200, 3000, 100, c.brk.lead_ms,
                             "milliseconds (pause mode)")
         self.s_transition.connect("notify::selected", lambda *_: self._transition_rows())
-        for w in (self.s_every, self.s_transition, self.s_duck, self.s_jingle_start, self.s_jingle_end,
+        for w in (self.s_every, self.s_transition, self.s_jingle_fade, self.s_duck,
+                  self.s_jingle_start, self.s_jingle_end,
                   self.s_bed, self.s_bed_level, self.s_min, self.s_max,
                   self.s_played, self.s_lead):
             g.add(w)
@@ -681,6 +686,7 @@ class Window(Adw.ApplicationWindow):
         mode = self.s_transition.items[self.s_transition.get_selected()]
         self.s_duck.set_visible(mode == "duck")
         self.s_lead.set_visible(mode != "duck")
+        self.s_jingle_fade.set_visible(mode == "jingle")
         self.s_jingle_start.set_visible(mode == "jingle")
         self.s_jingle_end.set_visible(mode == "jingle")
         self.s_bed.set_visible(mode == "jingle")
@@ -688,8 +694,11 @@ class Window(Adw.ApplicationWindow):
         self.s_transition.set_subtitle({
             "duck": "The music fades down, the next song starts under the voice. Needs the music "
                     "on this computer; otherwise it pauses.",
-            "jingle": "The music fades out and pauses, a jingle plays, the host talks, then the "
-                      "next song starts. Without the music on this computer it just pauses.",
+            "jingle": ("The song fades out, a jingle plays, the host talks over quiet music, "
+                       "another jingle, and the next song fades in. Without the music on this "
+                       "computer it just pauses." if self.s_jingle_fade.get_active() else
+                       "The song plays to its end, a jingle plays, the host talks over quiet "
+                       "music, another jingle, and the next song starts."),
         }.get(mode, "The music stops while the host talks."))
 
     def _jingle_row(self, title: str, which: str, value: str, built_in: str) -> Adw.ComboRow:
@@ -830,6 +839,7 @@ class Window(Adw.ApplicationWindow):
             c.brk.min_played_seconds = int(self.s_played.get_value())
             c.brk.lead_ms = int(self.s_lead.get_value())
             c.brk.transition = self.s_transition.items[self.s_transition.get_selected()]
+            c.brk.jingle_fade = self.s_jingle_fade.get_active()
             c.brk.duck_level = int(self.s_duck.get_value())
             c.brk.jingle_start = self.s_jingle_start.items[self.s_jingle_start.get_selected()]
             c.brk.jingle_end = self.s_jingle_end.items[self.s_jingle_end.get_selected()]
