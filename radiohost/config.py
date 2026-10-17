@@ -39,6 +39,8 @@ class BreakConfig:
     fade_up_ms: int = 3000
     jingle_start: str = ""         # "" = built-in, "none", or your own sound file or folder (random)
     jingle_end: str = ""           # the same, after the host (built-in: a short sting)
+    bed: str = ""                  # jingle mode, music under the host: "" = built-in loops, "none"
+    bed_level: int = 14            # its volume, % of the voice's peak
 
 
 @dataclass

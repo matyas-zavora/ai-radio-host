@@ -179,11 +179,24 @@ class RadioHost:
                 if old.stat().st_mtime < SESSION_START:
                     old.unlink(missing_ok=True)
             audio = self.tts.synthesize(script, CACHE_DIR / f"break-{int(time.time() * 1000)}.wav")
+            if self._jingle:
+                self._add_bed(audio)
             entry["audio"] = audio
             seconds = wav_seconds(audio)
             log.info("Audio ready: %.1fs clip via %s (%.1fs to prepare)",
                      seconds, self.tts.name, time.monotonic() - t0)
         return Break(nxt, script, audio, seconds)
+
+    def _add_bed(self, audio: Path) -> None:
+        """Jingle mode: loop a quiet music bed under the host's clip (see beds.py)."""
+        from . import beds
+        bed = beds.pick(self.cfg.brk.bed)
+        if not bed:
+            return
+        try:
+            beds.mix_under(audio, bed, self.cfg.brk.bed_level)
+        except (OSError, ValueError) as e:   # a broken file: the host talks without music
+            log.warning("Could not add music under the host: %s", e)
 
     def _station_ids(self) -> list:
         """The station's ID clips, if picked as a jingle; starts making them if they're missing."""

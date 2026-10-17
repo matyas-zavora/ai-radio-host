@@ -327,6 +327,17 @@ plays, and the next song starts.
 - The built-in sounds are synthesized by `tools/make_jingles.py` (no third-party
   audio).
 
+### Music under the host
+
+In jingle mode the host doesn't talk over silence: a quiet music bed plays under
+the voice, starting a beat before the first word and fading out after the last.
+It's mixed into the host's clip when the break is prepared, so it lasts exactly
+as long as the talking. Each break picks one of three built-in loops at random
+(house, bright house, disco; made by `tools/make_beds.py`), never the same one
+twice in a row. **Music under the host** turns it off, and its volume is a
+setting (% of the voice). Spotify is paused all the while, so it doesn't mix
+with Spotify audio.
+
 ### Station IDs
 
 Pick **Station ID** as the sound before (or after) the host and each break opens

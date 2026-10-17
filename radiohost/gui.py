@@ -603,6 +603,15 @@ class Window(Adw.ApplicationWindow):
                                                "Built-in (chime or sweep)")
         self.s_jingle_end = self._jingle_row("Sound after the host", "end", c.brk.jingle_end,
                                              "Built-in (short sting)")
+        self.s_bed = _combo("Music under the host", ["", "none"], c.brk.bed,
+                            ["House, bright house or disco (a random one each break)",
+                             "No music"])
+        bed_test = Gtk.Button(icon_name="media-playback-start-symbolic", valign=Gtk.Align.CENTER,
+                              css_classes=["flat"], tooltip_text="Play one")
+        bed_test.connect("clicked", lambda _b: self._play_bed())
+        self.s_bed.add_suffix(bed_test)
+        self.s_bed_level = _spin("Music under the host: volume", 2, 50, 1, c.brk.bed_level,
+                                 "% of the voice's volume, a little lower while the host speaks")
         self.s_duck = _spin("Music volume while talking", 0, 100, 5, c.brk.duck_level)
         self.s_duck.connect("notify::value", lambda *_: self._duck_subtitle())
         self._duck_subtitle()
@@ -610,7 +619,7 @@ class Window(Adw.ApplicationWindow):
                             "milliseconds (pause mode)")
         self.s_transition.connect("notify::selected", lambda *_: self._transition_rows())
         for w in (self.s_every, self.s_transition, self.s_duck, self.s_jingle_start, self.s_jingle_end,
-                  self.s_min, self.s_max,
+                  self.s_bed, self.s_bed_level, self.s_min, self.s_max,
                   self.s_played, self.s_lead):
             g.add(w)
         self._transition_rows()
@@ -674,6 +683,8 @@ class Window(Adw.ApplicationWindow):
         self.s_lead.set_visible(mode != "duck")
         self.s_jingle_start.set_visible(mode == "jingle")
         self.s_jingle_end.set_visible(mode == "jingle")
+        self.s_bed.set_visible(mode == "jingle")
+        self.s_bed_level.set_visible(mode == "jingle")
         self.s_transition.set_subtitle({
             "duck": "The music fades down, the next song starts under the voice. Needs the music "
                     "on this computer; otherwise it pauses.",
@@ -715,6 +726,12 @@ class Window(Adw.ApplicationWindow):
     def _jingle_label(value: str) -> str:
         path = Path(value).expanduser()
         return f"{path.name}/ (random)" if path.is_dir() else path.name
+
+    def _play_bed(self) -> None:
+        from . import beds
+        bed = beds.pick(self.s_bed.items[self.s_bed.get_selected()])
+        if bed:
+            self._play(bed, sample=True)
 
     def _play_jingle(self, row: Adw.ComboRow, which: str) -> None:
         setting = row.items[row.get_selected()]
@@ -816,6 +833,8 @@ class Window(Adw.ApplicationWindow):
             c.brk.duck_level = int(self.s_duck.get_value())
             c.brk.jingle_start = self.s_jingle_start.items[self.s_jingle_start.get_selected()]
             c.brk.jingle_end = self.s_jingle_end.items[self.s_jingle_end.get_selected()]
+            c.brk.bed = self.s_bed.items[self.s_bed.get_selected()]
+            c.brk.bed_level = int(self.s_bed_level.get_value())
             c.tts.fallback = "piper" if self.s_fallback.get_active() else ""
             c.tts.google_monthly_char_limit = int(self.s_budget.get_value())
             c.llm.ollama_url = self.s_ollama_url.get_text().strip() or c.llm.ollama_url
