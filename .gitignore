@@ -6,6 +6,8 @@ config.toml
 /voices/
 *.wav
 !radiohost/sounds/*.wav
+!radiohost/sounds/station-id/
+!radiohost/sounds/station-id/*.mp3
 *.egg-info/
 build/
 dist/

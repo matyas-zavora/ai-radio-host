@@ -184,6 +184,16 @@ class RadioHost:
                      seconds, self.tts.name, time.monotonic() - t0)
         return Break(nxt, script, audio, seconds)
 
+    def _station_ids(self) -> list:
+        """The station's ID clips, if picked as a jingle; starts making them if they're missing."""
+        from . import station_id   # numpy: only loaded when station IDs are in use
+        if not station_id.wanted(self.cfg):
+            return []
+        clips = station_id.available(self.cfg)
+        if not clips:
+            station_id.ensure(self.cfg)
+        return clips
+
     def mention_station(self, kind: str) -> bool:
         """Counted here, not left to the AI: it writes each break without seeing the others.
         The first break, every Nth after it, and every farewell and arrival say the name."""
@@ -620,7 +630,9 @@ class RadioHost:
 
         expected = state.track  # the track that must stay loaded while we talk
         b = self.cfg.brk
-        intro, outro = ((pick_jingle(b.jingle_start, "start"), pick_jingle(b.jingle_end, "end"))
+        ids = self._station_ids() if self._jingle else []
+        intro, outro = ((pick_jingle(b.jingle_start, "start", ids),
+                         pick_jingle(b.jingle_end, "end", ids))
                         if self._jingle else (None, None))
         sounds = [x for x in (intro, brk.audio, outro) if x]
         ducker = self.make_ducker(0) if fade else None   # jingle mode: fade out to silence first

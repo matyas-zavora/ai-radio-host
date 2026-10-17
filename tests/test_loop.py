@@ -550,3 +550,12 @@ def test_rotation_works_in_jingle_mode(station):
     song(h, 2)                                         # farewell, with the fade and jingles
     assert h.kinds[-1] == ("farewell", "B", "A")
     assert h.cfg.host.name == "B"                      # handed over after the faded break
+
+
+def test_jingle_mode_with_station_ids_plays_one_before_the_host(host):
+    host.cfg.brk.transition, host.cfg.brk.jingle_start = "jingle", "station-id"
+    host.counter = 1
+    order = _record(host)
+    play_through(host)
+    assert order[3].endswith(".mp3") and order[3].startswith("en-")   # a Segue FM ID, English
+    assert order[4:] == ["null", "sting.wav", "play"]

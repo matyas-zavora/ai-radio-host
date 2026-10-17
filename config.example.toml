@@ -5,6 +5,7 @@
 [station]
 name = ""                 # "You're listening to ..."; "" = never
 every = 4                 # the name in the first break, every 4th after it, and every handover
+say_as = ""               # how the station IDs' voice says the name ("" = as written)
 
 [rotation]
 enabled = false           # saved hosts take turns: farewell break, then the next host's arrival
@@ -21,7 +22,7 @@ transition = "pause"      # pause = stop the music | duck = talk over the lowere
 duck_level = 30           # music volume while the host talks, % of normal
 fade_down_ms = 1500
 fade_up_ms = 3000
-jingle_start = ""         # jingle mode, before the host: "" = built-in, "none", or your own file or folder
+jingle_start = ""         # jingle mode, before the host: "" = built-in, "none", "station-id", or your own file or folder
 jingle_end = ""           # after the host: the same ("" = a short sting); a folder plays a random sound each time
 
 [host]

@@ -22,6 +22,7 @@ from .config import (CONFIG_DIR, DEFAULT_PERSONALITY, DEV, LANGUAGES, PROJECT_DI
                      voice_engine)
 from .spotify_api import NotAuthorized, SpotifyClient  # noqa: E402
 from . import voices as voice_catalog  # noqa: E402
+from . import station_id  # noqa: E402
 from .tts import wav_seconds  # noqa: E402
 
 APP_ID = "dev.zavoram.RadioHost"
@@ -171,6 +172,7 @@ class Window(Adw.ApplicationWindow):
 
         self.connect("close-request", self._on_close)
         GLib.timeout_add(250, self._refresh)
+        self._station_ids()
         from .setup_wizard import setup_needed
         if setup_needed():
             GLib.idle_add(lambda: self.open_setup() and False)
@@ -681,8 +683,10 @@ class Window(Adw.ApplicationWindow):
         }.get(mode, "The music stops while the host talks."))
 
     def _jingle_row(self, title: str, which: str, value: str, built_in: str) -> Adw.ComboRow:
-        """Built-in, none, or your own file or folder (a random sound from it each break)."""
-        items, labels = ["", "none"], [built_in, "No sound"]
+        """Built-in, none, the station's IDs, or your own file or folder (a random sound from
+        it each break)."""
+        items = ["", "none", station_id.SETTING]
+        labels = [built_in, "No sound", "Station ID (the station's name and a slogan)"]
         if value not in items:
             items.append(value)
             labels.append(self._jingle_label(value))
@@ -698,7 +702,15 @@ class Window(Adw.ApplicationWindow):
                           css_classes=["flat"], tooltip_text="Play one")
         test.connect("clicked", lambda _b: self._play_jingle(row, which))
         row.add_suffix(test)
+        row.connect("notify::selected", lambda *_: self._jingle_subtitle(row))
+        self._jingle_subtitle(row)
         return row
+
+    @staticmethod
+    def _jingle_subtitle(row: Adw.ComboRow) -> None:
+        row.set_subtitle(
+            "Made for your station's name (Host tab): changing the name makes new ones"
+            if row.items[row.get_selected()] == station_id.SETTING else "")
 
     @staticmethod
     def _jingle_label(value: str) -> str:
@@ -706,7 +718,17 @@ class Window(Adw.ApplicationWindow):
         return f"{path.name}/ (random)" if path.is_dir() else path.name
 
     def _play_jingle(self, row: Adw.ComboRow, which: str) -> None:
-        sound = pick_jingle(row.items[row.get_selected()], which)
+        setting = row.items[row.get_selected()]
+        ids = []
+        if setting == station_id.SETTING:
+            cfg = load_config()
+            ids = station_id.available(cfg)
+            if not ids:
+                cfg.brk.transition, cfg.brk.jingle_start = "jingle", setting   # as if saved
+                self._station_ids(cfg)
+                self.toast("The station IDs are still being made…")
+                return
+        sound = pick_jingle(setting, which, ids)
         if sound:
             self._play(sound, sample=True)
 
@@ -717,12 +739,12 @@ class Window(Adw.ApplicationWindow):
             except GLib.Error:
                 return   # cancelled
             path, model = f.get_path(), row.get_model()
-            if len(row.items) > 2:   # replace the previous own file or folder
+            if len(row.items) > 3:   # replace the previous own file or folder
                 row.items.pop()
-                model.remove(2)
+                model.remove(3)
             row.items.append(path)
             model.append(self._jingle_label(path))
-            row.set_selected(2)
+            row.set_selected(3)
         dialog = Gtk.FileDialog(title="Choose a folder of sounds" if folder else "Choose a sound")
         if folder:
             dialog.select_folder(self, None, done)
@@ -809,12 +831,18 @@ class Window(Adw.ApplicationWindow):
         page = Adw.PreferencesPage()
 
         # 0. the station: its name and the hosts taking turns
-        g = Adw.PreferencesGroup(title="Station")
+        g = self.st_group = Adw.PreferencesGroup(title="Station")
         self.st_name = Adw.EntryRow(title="Station name (optional)", text=c.station.name,
                                     show_apply_button=True)
         self.st_name.connect("apply", lambda *_: self._update_and_apply(
             lambda cfg: setattr(cfg.station, "name", self.st_name.get_text().strip()),
             "Station saved."))
+        self.st_say = Adw.EntryRow(title="How the station IDs say it (optional)",
+                                   text=c.station.say_as, show_apply_button=True)
+        self.st_say.set_tooltip_text('Spell it the way it sounds, e.g. "Segway F M!"')
+        self.st_say.connect("apply", lambda *_: self._update_and_apply(
+            lambda cfg: setattr(cfg.station, "say_as", self.st_say.get_text().strip()),
+            "Saved."))
         self.st_every = _spin("Say the name every N breaks", 1, 20, 1, c.station.every,
                               "Counted by the app; every handover says it too")
         self._every_save = 0
@@ -827,7 +855,7 @@ class Window(Adw.ApplicationWindow):
                                  "Each host's time on the mic, then the next one takes over")
         self._rot_save = 0
         self.rot_minutes.connect("notify::value", lambda *_: self._on_rot_minutes())
-        for w in (self.st_name, self.st_every, self.rot_switch, self.rot_minutes):
+        for w in (self.st_name, self.st_say, self.st_every, self.rot_switch, self.rot_minutes):
             g.add(w)
         page.add(g)
 
@@ -907,6 +935,26 @@ class Window(Adw.ApplicationWindow):
         save_config(self.cfg)
         self.app.apply_changes()
         self.toast(message + (" Applying…" if self.app.running else ""))
+        self._station_ids()
+
+    def _station_ids(self, cfg: Config | None = None) -> None:
+        """Show what the station IDs depend on, and make them if they're picked and missing."""
+        cfg = cfg or self.cfg
+        if not hasattr(self, "st_group"):
+            return
+        on = station_id.wanted(cfg)
+        self.st_say.set_visible(on)
+        self.st_group.set_description(
+            "Station IDs are on (Settings → Breaks): changing the station name or how it's said "
+            "makes new ones in the background, about 10 seconds, with the host's voice engine "
+            "(Google: about 700 characters)." + (" Segue FM's come with the app." if
+                                                 station_id.is_default(cfg) else "")
+            if on else None)
+
+        def done(message):
+            GLib.idle_add(lambda: self.toast(message) and False)
+        if station_id.ensure(cfg, done):
+            self.toast(f"Making station IDs for {cfg.station.name.strip()}…")
 
     def _on_lang_changed(self) -> None:
         lang = self._lang()

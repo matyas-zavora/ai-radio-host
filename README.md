@@ -327,6 +327,25 @@ plays, and the next song starts.
 - The built-in sounds are synthesized by `tools/make_jingles.py` (no third-party
   audio).
 
+### Station IDs
+
+Pick **Station ID** as the sound before (or after) the host and each break opens
+with a real station jingle: a short beat with the station's name ("Seg-Seg-Se-Se-
+Segue FM!") and a slogan, the second half of it through a small-radio effect
+("You pick the music. *We do the talking.*"). Every time a different one: two
+voices, three slogans and two openings, in the host's language (English or Czech).
+
+- The ones for **Segue FM** come with the app (`tools/make_station_ids.py` makes
+  them).
+- **Another station name** (Host tab) gets its own, made by the app in the
+  background, about 10 seconds, with the host's voice engine: Google's voices
+  (about 700 characters of the free tier) or the Piper voice. Until they're
+  ready, breaks use the built-in sound.
+- **Changing the station name, how it's said or the host's language makes new
+  ones** (only while Station ID is picked). If the voice reads the name wrong,
+  spell it the way it sounds in **How the station IDs say it** (e.g. "Segway F M!").
+- They only play in this transition (fade out with a jingle).
+
 ## Station & DJ rotation
 
 Give the station a name on the Host tab and the host says it ("You're listening

@@ -10,6 +10,7 @@ dependencies = [
     "anthropic>=1.0",
     "httpx>=0.27",
     "jeepney>=0.8",
+    "numpy>=1.26",
     "python-dotenv>=1.0",
 ]
 
@@ -33,4 +34,4 @@ build-backend = "setuptools.build_meta"
 include = ["radiohost*"]
 
 [tool.setuptools.package-data]
-radiohost = ["sounds/*.wav"]
+radiohost = ["sounds/*.wav", "sounds/station-id/*.mp3"]

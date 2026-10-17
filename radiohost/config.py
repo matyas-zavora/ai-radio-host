@@ -108,6 +108,7 @@ def _remember_host_voices(cfg: "Config") -> None:
 class StationConfig:
     name: str = ""                 # "" = the host never mentions a station
     every: int = 4                 # say the name every Nth break (and in every handover)
+    say_as: str = ""               # how the station IDs' voice should say it ("" = as written)
 
 
 @dataclass

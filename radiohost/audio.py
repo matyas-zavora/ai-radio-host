@@ -14,18 +14,23 @@ log = logging.getLogger("radiohost")
 CANDIDATES = (["pw-play"], ["paplay"], ["mpv", "--no-video", "--really-quiet"], ["afplay"])
 SOUNDS = Path(__file__).resolve().parent / "sounds"   # made by tools/make_jingles.py
 AUDIO_FILES = {".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac"}
-# break.jingle_start / jingle_end: "" = built-in, "none" = silence, or your own file or folder
+# break.jingle_start / jingle_end: "" = built-in, "none" = silence, "station-id" = the station's
+# IDs (see station_id.py), or your own file or folder
 BUILT_IN = {"start": ("chime.wav", "sweep.wav"), "end": ("sting.wav",)}
 _last: dict[str, Path] = {}
 
 
-def jingle_choices(setting: str, which: str) -> list[Path]:
+def jingle_choices(setting: str, which: str, station_ids: list[Path] = ()) -> list[Path]:
     """Every sound the setting may play ("start" or "end" of the break)."""
     if setting == "none":
         return []
     built_in = [SOUNDS / name for name in BUILT_IN[which]]
     if not setting:
         return built_in
+    if setting == "station-id":
+        if not station_ids:
+            log.info("Station IDs not ready yet; using the built-in sound")
+        return list(station_ids) or built_in
     path = Path(setting).expanduser()
     if path.is_dir():
         found = sorted(f for f in path.iterdir() if f.is_file() and f.suffix.lower() in AUDIO_FILES)
@@ -39,9 +44,9 @@ def jingle_choices(setting: str, which: str) -> list[Path]:
     return built_in
 
 
-def pick_jingle(setting: str, which: str) -> Path | None:
+def pick_jingle(setting: str, which: str, station_ids: list[Path] = ()) -> Path | None:
     """A random sound for this break, not the same one as last time if there's a choice."""
-    choices = jingle_choices(setting, which)
+    choices = jingle_choices(setting, which, station_ids)
     if len(choices) > 1:
         choices = [c for c in choices if c != _last.get(which)]
     if not choices:
