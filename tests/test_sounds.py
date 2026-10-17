@@ -37,3 +37,27 @@ def test_own_file_folder_and_missing(tmp_path, caplog):
     for name in ("a.mp3", "b.wav"):
         (folder / name).unlink()
     assert jingle_choices(str(folder), "end") == jingle_choices("", "end")   # empty folder
+
+
+def test_sound_lengths_for_the_countdown(tmp_path, monkeypatch):
+    """The break countdown adds up the jingles, so their length must be known for MP3 etc."""
+    from radiohost import audio
+    monkeypatch.setattr(audio.shutil, "which", lambda name: None)   # no ffprobe: headers only
+    assert abs(audio.sound_seconds(SOUNDS / "chime.wav") - 2.3) < 0.01
+    ids = sorted((SOUNDS / "station-id").glob("*.mp3"))
+    assert all(7 < audio.sound_seconds(p) < 12 for p in ids)
+    # FLAC: STREAMINFO with 44100 Hz and 88200 samples = 2 s
+    info = bytearray(34)
+    info[10:13] = (44100 << 4 | 0b0001).to_bytes(3, "big")
+    info[13:18] = (0x10 << 32 | 88200).to_bytes(5, "big")   # bits per sample etc., then samples
+    flac = tmp_path / "a.flac"
+    flac.write_bytes(b"fLaC" + b"\x80\x00\x00\x22" + bytes(info))
+    assert audio.sound_seconds(flac) == 2.0
+    # Ogg Opus: 48 kHz, 312 samples pre-skip, last page at granule 96312 = 2 s
+    page = lambda granule, body: b"OggS\x00\x04" + granule.to_bytes(8, "little") + bytes(13) + body
+    opus = tmp_path / "a.opus"
+    opus.write_bytes(page(0, b"OpusHead\x01\x02" + (312).to_bytes(2, "little")) + page(96312, b""))
+    assert audio.sound_seconds(opus) == 2.0
+    junk = tmp_path / "a.m4a"
+    junk.write_bytes(b"not audio")
+    assert audio.sound_seconds(junk) == 0.0

@@ -16,14 +16,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from .audio import AudioError, ClipPlayer, pick_jingle  # noqa: E402
+from .audio import AudioError, ClipPlayer, pick_jingle, sound_seconds  # noqa: E402
 from .config import (CONFIG_DIR, DEFAULT_PERSONALITY, DEV, LANGUAGES, PROJECT_DIR, Config,  # noqa: E402
                      add_host, delete_host, load_config, save_config, switch_host, update_host,
                      voice_engine)
 from .spotify_api import NotAuthorized, SpotifyClient  # noqa: E402
 from . import voices as voice_catalog  # noqa: E402
 from . import station_id  # noqa: E402
-from .tts import wav_seconds  # noqa: E402
 
 APP_ID = "dev.zavoram.RadioHost"
 log = logging.getLogger("radiohost")
@@ -494,7 +493,7 @@ class Window(Adw.ApplicationWindow):
         clip = self._clip()
         if clip:
             clip.start(path)
-            self.clip_ends_at = time.monotonic() + wav_seconds(path)
+            self.clip_ends_at = time.monotonic() + sound_seconds(path)
             self._sample_playing = sample
 
     def _stop_sample(self) -> None:

@@ -10,7 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .audio import ClipPlayer, pick_jingle
+from .audio import ClipPlayer, pick_jingle, sound_seconds
 from .config import CACHE_DIR, Config, load_config, save_config, switch_host
 
 SESSION_START = time.time()   # break clips from this run are kept until the next run
@@ -666,18 +666,21 @@ class RadioHost:
             if ducker:
                 ducker.restore(0)   # while paused, so the next song starts at normal volume
         log.info("ON AIR: introducing %s", brk.next)
+        # how long each sound plays (jingles can be MP3 etc.); the countdown is reset at the
+        # start of each one, so gaps between them don't add up
+        lengths = [brk.seconds if x is brk.audio else sound_seconds(x) for x in sounds]
         self.clip.start(sounds[0])
-        self.talk_ends_at = time.monotonic() + brk.seconds + sum(
-            wav_seconds(x) for x in (intro, outro) if x)
+        self.talk_ends_at = time.monotonic() + sum(lengths)
         self.talking = brk.next
 
         time.sleep(0.3)  # let the pause land before reading status
         self._wait_until_paused()
         outcome = self._watch_paused(expected)
-        for sound in sounds[1:]:
+        for i, sound in enumerate(sounds[1:], 1):
             if outcome:
                 break
             self.clip.start(sound)
+            self.talk_ends_at = time.monotonic() + sum(lengths[i:])
             outcome = self._watch_paused(expected)
         self.talking = None
         user_took_over = outcome == "user"
