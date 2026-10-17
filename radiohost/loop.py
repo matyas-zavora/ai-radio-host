@@ -74,6 +74,7 @@ class RadioHost:
         self.spotify = spotify
         self.tts = tts
         self.dry_run = dry_run
+        self.breaks_written = 0      # for how often the station name is said
         self.facts = FactFinder([cfg.host.language])
         self.writer = ScriptWriter(cfg.llm, cfg.host, cfg.brk, cfg.station.name)
         self.clip = None if dry_run else ClipPlayer(cfg.audio_command, cfg.audio_volume)
@@ -161,7 +162,8 @@ class RadioHost:
         log.info("Facts for %s: %d found", nxt, len(facts.items))
         for f in facts.items:
             log.debug("  fact: %s", f)
-        script = self.writer.write(nxt, facts, previous, kind, other_host)
+        script = self.writer.write(nxt, facts, previous, kind, other_host,
+                                   station=self.mention_station(kind))
         log.info("Script for %s (%d words):\n    %s", nxt, len(script.split()), script)
         entry = {"time": time.strftime("%H:%M"), "track": nxt, "previous": previous,
                  "host": self.cfg.host.name, "kind": kind, "script": script,
@@ -179,6 +181,15 @@ class RadioHost:
             log.info("Audio ready: %.1fs clip via %s (%.1fs to prepare)",
                      seconds, self.tts.name, time.monotonic() - t0)
         return Break(nxt, script, audio, seconds)
+
+    def mention_station(self, kind: str) -> bool:
+        """Counted here, not left to the AI: it writes each break without seeing the others.
+        The first break, every Nth after it, and every farewell and arrival say the name."""
+        if not self.cfg.station.name:
+            return False
+        n = self.breaks_written
+        self.breaks_written += 1
+        return bool(kind) or n % max(1, self.cfg.station.every) == 0
 
     # ---------- timing ----------
 

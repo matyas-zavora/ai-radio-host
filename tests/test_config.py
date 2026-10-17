@@ -87,4 +87,5 @@ def test_station_and_rotation_round_trip(tmp_path):
     assert (cfg.station.name, cfg.rotation.enabled, cfg.rotation.minutes) == ("", False, 60)
     cfg.station.name, cfg.rotation.enabled, cfg.rotation.minutes = 'Segue "FM"', True, 45
     again = load_config(save_config(cfg, tmp_path / "config.toml"))
+    assert again.station.every == 4
     assert (again.station.name, again.rotation.enabled, again.rotation.minutes) == ('Segue "FM"', True, 45)

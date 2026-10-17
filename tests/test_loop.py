@@ -450,3 +450,12 @@ def test_handover_saves_the_new_host_and_voice(station, tmp_path):
     saved = load_config(h.cfg.source)
     assert saved.host.name == "B" and saved.tts.voice_for("en") == "en_US-amy-medium"
     assert h.cfg.tts.voice_for("en") == "en_US-amy-medium"
+
+
+def test_app_counts_when_the_station_is_named(host):
+    assert not host.mention_station("")              # no name: never
+    host.cfg.station.name, host.cfg.station.every = "Segue FM", 3
+    host.breaks_written = 0
+    said = [host.mention_station("") for _ in range(7)]
+    assert said == [True, False, False, True, False, False, True]
+    assert host.mention_station("farewell") and host.mention_station("arrival")

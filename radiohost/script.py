@@ -49,7 +49,7 @@ even if you are sure it is true.
 - If FACTS is empty, keep it a simple, warm introduction of the song and artist, \
 with no factual claims at all.
 - The listener is alone with their own playlist. Don't mention callers, \
-advertising,{station_rule} the weather, or the time of day.
+advertising{station_rule} or the weather.
 - Output only the words to be spoken: plain text, no quotes, no stage directions, \
 no emojis, no markdown, no lists.
 """
@@ -95,12 +95,11 @@ class ScriptWriter:
             language=LANGUAGES[self.lang],
             min_words=int(brk.min_seconds * rate), max_words=self.max_words,
             min_s=brk.min_seconds, max_s=brk.max_seconds,
-            station_rule=" any station name," if not station else "",
+            station_rule=", any station name," if not station else ",",
         )
         if station:
-            self.system += (f"- The station is called {station}. Now and then, about every "
-                            f"fourth break and never in every one, work it in naturally "
-                            f"(\"You're listening to {station}\").\n")
+            self.system += (f"- The station is called {station}. Say its name only when the "
+                            f"prompt has a STATION section.\n")
         if brk.transition == "duck":
             self.system += ("- You talk over the music: the previous song fades out under your "
                             "voice, and the next song starts quietly underneath about halfway "
@@ -109,7 +108,7 @@ class ScriptWriter:
 
     @staticmethod
     def build_prompt(facts: Facts, has_previous: bool, now: datetime | None = None,
-                     kind: str = "", other_host: str = "") -> str:
+                     kind: str = "", other_host: str = "", station: bool = False) -> str:
         """The user message. Contains no Spotify data: only facts, placeholders, the time and,
         for a farewell/arrival break, the other host's (user-typed) name."""
         now = now or datetime.now()
@@ -134,6 +133,9 @@ class ScriptWriter:
                          f"from {other_host or 'the previous host'}. Greet the listener, introduce "
                          f"yourself (by your on-air name, if you have one), and introduce the next song. "
                          f"You may go up to 10 words over the usual length.")
+        if station:
+            parts.append("STATION\nWork the station's name in naturally in this break "
+                         "(\"You're listening to ...\").")
         parts.append("Write the talk break now.")
         return "\n\n".join(parts)
 
@@ -150,8 +152,9 @@ class ScriptWriter:
         return text
 
     def write(self, next_track: Track, facts: Facts, previous: Track | None = None,
-              kind: str = "", other_host: str = "") -> str:
-        user = self.build_prompt(facts, previous is not None, kind=kind, other_host=other_host)
+              kind: str = "", other_host: str = "", station: bool = False) -> str:
+        user = self.build_prompt(facts, previous is not None, kind=kind, other_host=other_host,
+                                 station=station)
 
         text = self._claude(user) if self.llm.provider == "anthropic" else self._ollama(user)
         text = text.strip('"“”„').strip()

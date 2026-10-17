@@ -47,6 +47,12 @@ def test_prompt_has_local_time():
 def test_station_name_only_when_set():
     assert "Segue FM" in writer(station="Segue FM").system
     assert "any station name" in writer().system
+    assert "STATION" in writer().build_prompt(Facts([]), False, station=True)
+    assert "STATION" not in writer().build_prompt(Facts([]), False)
+
+
+def test_time_of_day_is_not_forbidden():
+    assert "time of day" not in writer().system
 
 
 def test_farewell_and_arrival_prompts_name_hosts_but_no_spotify_data():

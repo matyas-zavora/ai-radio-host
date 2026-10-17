@@ -751,6 +751,10 @@ class Window(Adw.ApplicationWindow):
         self.st_name.connect("apply", lambda *_: self._update_and_apply(
             lambda cfg: setattr(cfg.station, "name", self.st_name.get_text().strip()),
             "Station saved."))
+        self.st_every = _spin("Say the name every N breaks", 1, 20, 1, c.station.every,
+                              "Counted by the app; every handover says it too")
+        self._every_save = 0
+        self.st_every.connect("notify::value", lambda *_: self._on_station_every())
         self.rot_switch = Adw.SwitchRow(title="Rotate hosts", active=c.rotation.enabled)
         self.rot_switch.connect("notify::active", lambda r, _p: self._update_and_apply(
             lambda cfg: setattr(cfg.rotation, "enabled", r.get_active()),
@@ -759,7 +763,7 @@ class Window(Adw.ApplicationWindow):
                                  "Each host's time on the mic, then the next one takes over")
         self._rot_save = 0
         self.rot_minutes.connect("notify::value", lambda *_: self._on_rot_minutes())
-        for w in (self.st_name, self.rot_switch, self.rot_minutes):
+        for w in (self.st_name, self.st_every, self.rot_switch, self.rot_minutes):
             g.add(w)
         page.add(g)
 
@@ -1133,6 +1137,20 @@ class Window(Adw.ApplicationWindow):
                                    f"Hosts swap every {minutes} minutes.")
             return False
         self._rot_save = GLib.timeout_add(800, save)
+
+    def _on_station_every(self) -> None:
+        """Like the rotation spinner: save once it settles."""
+        if self._every_save:
+            GLib.source_remove(self._every_save)
+
+        def save():
+            self._every_save = 0
+            n = int(self.st_every.get_value())
+            self._update_and_apply(lambda c: setattr(c.station, "every", n),
+                                   "Station name in every break." if n == 1 else
+                                   f"Station name every {n} breaks.")
+            return False
+        self._every_save = GLib.timeout_add(800, save)
 
     def _volume_scale(self) -> Gtk.Scale:
         """A volume slider; every slider shares one adjustment, so they move together."""

@@ -3,7 +3,8 @@
 # Secrets (API keys) go in .env, not here.
 
 [station]
-name = ""                 # mentioned now and then ("You're listening to ..."); "" = never
+name = ""                 # "You're listening to ..."; "" = never
+every = 4                 # the name in the first break, every 4th after it, and every handover
 
 [rotation]
 enabled = false           # saved hosts take turns: farewell break, then the next host's arrival
