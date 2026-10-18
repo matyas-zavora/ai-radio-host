@@ -28,8 +28,8 @@ def test_prompt_contains_no_spotify_data():
 def test_fill_placeholders():
     w = writer()
     out = w.fill("That was {prev_song} by {prev_artist}. Here's {Song} by { artist }.", NEXT, PREV)
-    assert out == "That was The Days by Chrystal and NOTION. Here's Bohemian Rhapsody by Queen."
-    assert writer("cs").fill("{prev_artist}", NEXT, PREV) == "Chrystal a NOTION"
+    assert out == "That was The Days by Chrystal and Notion. Here's Bohemian Rhapsody by Queen."
+    assert writer("cs").fill("{prev_artist}", NEXT, PREV) == "Chrystal a Notion"
 
 
 def test_unknown_or_unfillable_placeholder_fails():
@@ -69,3 +69,13 @@ def test_farewell_and_arrival_prompts_name_hosts_but_no_spotify_data():
         assert "LOCAL TIME" in prompt and "{song}" in prompt
         for spotify_value in ("Bohemian", "Queen", "spotify:track", "The Days"):
             assert spotify_value not in prompt
+
+
+def test_capitals_are_read_as_words_not_letters():
+    from radiohost.script import speakable
+    assert speakable("COULD BE WRONG") == "Could Be Wrong"
+    assert speakable("LOSTBOYJAY") == "Lostboyjay"
+    assert speakable("Riton, NOTION & MGMT") == "Riton, Notion & MGMT"
+    assert speakable("PŘÍLIŠ ŽLUŤOUČKÝ KŮŇ") == "Příliš Žluťoučký Kůň"
+    for keep in ("AC/DC", "SZA", "MGMT", "Running Around", "DJ Snake"):
+        assert speakable(keep) == keep

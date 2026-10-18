@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 from datetime import datetime
 
 import anthropic
@@ -69,6 +70,20 @@ def _join_artists(artists: tuple[str, ...], lang: str) -> str:
     if len(names) <= 1:
         return names[0] if names else ""
     return ", ".join(names[:-1]) + f" {AND.get(lang, 'and')} " + names[-1]
+
+
+def speakable(name: str) -> str:
+    """'COULD BE WRONG' -> 'Could Be Wrong': voices spell out capitals letter by letter.
+    Only all-caps words of 4+ letters with a vowel (and the short ones beside them in an
+    all-caps name), so MGMT, AC/DC or SZA are still spelled out."""
+    def word(w: str) -> bool:
+        return w.isupper() and any(c in "AEIOUY" for c in unicodedata.normalize("NFD", w))
+    words = re.findall(r"[^\W\d_]+", name)
+    if not any(word(w) and len(w) >= 4 for w in words):
+        return name
+    whole = name.isupper()
+    return re.sub(r"[^\W\d_]+", lambda m: m[0].capitalize()
+                  if word(m[0]) and (whole or len(m[0]) >= 4) else m[0], name)
 
 
 class ScriptWriter:
@@ -150,6 +165,7 @@ class ScriptWriter:
         if previous:
             values.update(prev_song=base_title(previous.title),
                           prev_artist=_join_artists(previous.artists, self.lang))
+        values = {k: speakable(v) for k, v in values.items()}
         text = PLACEHOLDER.sub(lambda m: values.get((m.group(1) or "").lower(), m.group(0)), text)
         if PLACEHOLDER.search(text):
             raise ScriptError(f"unknown placeholder left in script: {PLACEHOLDER.search(text).group(0)}")
