@@ -967,50 +967,29 @@ class Window(Adw.ApplicationWindow):
         dialog.present(self)
 
     def _send_to_phone(self) -> None:
-        """A QR code the Android app scans to get the settings and keys (see phone.py)."""
+        """A QR code the Android app scans to get the settings and the Claude key (phone.py)."""
         import io
 
         import segno
 
         from . import phone
-        text = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=40,
-                         label="On your phone: Segue FM → Import from PC, then scan this code. "
-                               "It works once, for 2 minutes, on the same Wi‑Fi.")
-
-        def done(ok: bool) -> None:
-            def show():
-                text.set_label("Sent to your phone ✓" if ok else
-                               "The code has expired. Close this and open it again for a new one.")
-                picture.set_opacity(0.15)
-                return False
-            GLib.idle_add(show)
-        try:
-            transfer = phone.Transfer(phone.payload(load_config()), done).start()
-        except OSError as e:
-            self.toast(f"Couldn't start the transfer: {e}")
-            return
         png = io.BytesIO()
-        segno.make(transfer.qr, error="m").save(png, kind="png", scale=8, border=4,
-                                                dark="black", light="white")
+        segno.make(phone.qr_text(phone.payload(load_config())), error="m").save(
+            png, kind="png", scale=8, border=4, dark="black", light="white")
         picture = Gtk.Picture(paintable=Gdk.Texture.new_from_bytes(GLib.Bytes.new(png.getvalue())),
-                              width_request=280, height_request=280, can_shrink=True)
+                              width_request=300, height_request=300, can_shrink=True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=12,
                       margin_bottom=24, margin_start=24, margin_end=24)
         box.append(picture)
-        box.append(text)
+        box.append(Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=40,
+                             label="On your phone: Segue FM → Import from PC, then scan this code."))
         box.append(Gtk.Label(css_classes=["dim-label"], wrap=True, justify=Gtk.Justification.CENTER,
-                             label="Sends your Claude and Google keys and the host, station "
-                                   "and break settings, encrypted. Keep the code to yourself."))
-        hint = phone.firewall_hint()
-        if hint:
-            box.append(Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, selectable=True,
-                                 label="Your firewall blocks the phone. Open the port once, "
-                                       f"in a terminal:\n\n{hint}"))
+                             max_width_chars=40,
+                             label="It contains your Claude key and the host, station and break "
+                                   "settings. Don't photograph it or share your screen while it's open."))
         view = Adw.ToolbarView(content=box)
         view.add_top_bar(Adw.HeaderBar())
-        dialog = Adw.Dialog(title="Send to phone", content_width=420, child=view)
-        dialog.connect("closed", lambda *_: transfer.stop())
-        dialog.present(self)
+        Adw.Dialog(title="Send to phone", content_width=420, child=view).present(self)
 
     def _refresh_accounts(self) -> None:
         try:

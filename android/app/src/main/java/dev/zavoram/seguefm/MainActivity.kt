@@ -97,14 +97,10 @@ class MainActivity : Activity() {
 
     private fun importFromPc() {
         PcImport.scan(this, { qr ->
-            Thread {
-                val msg = try { PcImport.apply(qr, s) } catch (e: Exception) { e.message ?: e.toString() }
-                ui.post {
-                    android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
-                    RadioService.log(msg)
-                    recreate()   // show the imported values
-                }
-            }.start()
+            val msg = try { PcImport.apply(qr, s) } catch (e: Exception) { e.message ?: e.toString() }
+            android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+            RadioService.log(msg)
+            recreate()   // show the imported values
         }, { msg -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show() })
     }
 

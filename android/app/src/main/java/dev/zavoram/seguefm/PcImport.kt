@@ -7,16 +7,11 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
+import java.util.zip.InflaterInputStream
 
 /**
- * Settings and keys from the PC app (Settings → Accounts → Send to phone; see phone.py).
- * The QR code has the PC's address, a one-time token and an AES-256 key; the data itself
- * comes over the local network, encrypted with that key.
+ * Settings and the Claude key from the PC app (Settings → Accounts → Send to phone; see phone.py).
+ * Everything is in the QR code itself: zlib-compressed JSON, base64url.
  */
 object PcImport {
     /** Google's scanner: its own camera screen, so this app needs no camera permission. */
@@ -29,31 +24,17 @@ object PcImport {
             .addOnFailureListener { failed("Scanner unavailable: ${it.message}") }
     }
 
-    /** Fetch, decrypt and save. Call from a worker thread; returns what changed, for a message. */
+    /** Unpack and save; returns what was imported, for a message. */
     fun apply(qr: String, s: Settings): String {
         val uri = Uri.parse(qr)
-        if (uri.scheme != "seguefm" || uri.host != "import") throw IllegalArgumentException("That's not a Segue FM code")
-        val addr = uri.getQueryParameter("a") ?: throw IllegalArgumentException("The code has no address")
-        val token = uri.getQueryParameter("t").orEmpty()
-        val key = Base64.decode(uri.getQueryParameter("k").orEmpty(), Base64.URL_SAFE or Base64.NO_PADDING)
-        val c = URL("http://$addr/$token").openConnection() as HttpURLConnection
-        c.connectTimeout = 5000; c.readTimeout = 10000
-        val body = try {
-            if (c.responseCode != 200) throw IllegalStateException(
-                "The PC said no (${c.responseCode}): the code was used or has expired. Make a new one.")
-            c.inputStream.readBytes()
-        } catch (e: java.io.IOException) {
-            throw IllegalStateException("Can't reach the PC at $addr. Are both on the same Wi‑Fi?")
-        } finally {
-            c.disconnect()
-        }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, body, 0, 12))
-        val d = JSONObject(String(cipher.doFinal(body, 12, body.size - 12)))
+        val packed = uri.getQueryParameter("d")
+        if (uri.scheme != "seguefm" || uri.host != "import" || packed == null)
+            throw IllegalArgumentException("That's not a Segue FM code")
+        val zipped = Base64.decode(packed, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val d = JSONObject(String(InflaterInputStream(zipped.inputStream()).readBytes()))
         fun str(k: String, set: (String) -> Unit) = d.optString(k).takeIf { it.isNotEmpty() }?.let(set)
         str("claude_key") { s.claudeKey = it }
         s.workspaceId = d.optString("workspace_id")
-        str("google_key") { s.googleKey = it }
         str("model") { s.model = it }
         str("effort") { s.effort = it }
         str("language") { s.language = it }
@@ -66,7 +47,6 @@ object PcImport {
         str("transition") { s.transition = if (it == "duck") "duck" else "pause" }
         return buildString {
             append("Imported from the PC: Claude key")
-            if (d.optString("google_key").isNotEmpty()) append(", Google key")
             append(", ${s.hostName.ifEmpty { "the host" }}, ${s.stationName.ifEmpty { "no station name" }}")
         }
     }

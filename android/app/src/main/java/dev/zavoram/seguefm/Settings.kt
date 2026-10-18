@@ -13,7 +13,6 @@ class Settings(ctx: Context) {
 
     var claudeKey get() = str("claude_key", ""); set(v) = put("claude_key", v)
     var workspaceId get() = str("workspace_id", ""); set(v) = put("workspace_id", v)
-    var googleKey get() = str("google_key", ""); set(v) = put("google_key", v)   // service account JSON
     var model get() = str("model", "claude-sonnet-5"); set(v) = put("model", v)
     var effort get() = str("effort", "medium"); set(v) = put("effort", v)
     var language get() = str("language", "en"); set(v) = put("language", v)
