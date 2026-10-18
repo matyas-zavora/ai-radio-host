@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -290,9 +291,15 @@ def save_config(cfg: Config, path: Path | None = None) -> Path:
         lines += [f"{k if re.fullmatch(r'[A-Za-z0-9_-]+', k) else _toml_value(k)} = {_toml_value(v)}"
                   for k, v in values.items()]
         lines.append("")
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text("\n".join(lines))
-    tmp.replace(path)   # atomic: a crash mid-write never leaves a half config.toml
+    target = path.resolve()   # write through a symlink instead of replacing it
+    fd, tmp = tempfile.mkstemp(dir=target.parent, suffix=".tmp")   # own file per writer
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines))
+        os.replace(tmp, target)   # atomic: a crash mid-write never leaves a half config.toml
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     cfg.source = path
     return path
 

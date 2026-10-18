@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import traceback
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -280,18 +281,21 @@ class RadioHost:
                  self.cfg.host.language,
                  self.cfg.llm.model if self.cfg.llm.provider == "anthropic"
                  else f"{self.cfg.llm.ollama_model} (Ollama)")
-        last_error, next_recover = "", 0.0
+        last_error, next_recover = None, 0.0
         try:
             while not self._stop.is_set():
-                if time.monotonic() >= next_recover:   # a volume still owed (Spotify was closed)
-                    Ducker.recover()
-                    next_recover = time.monotonic() + 10
                 try:
+                    if time.monotonic() >= next_recover:   # a volume still owed (Spotify was closed)
+                        next_recover = time.monotonic() + 10
+                        Ducker.recover()
                     self.tick()
-                    last_error = ""
+                    last_error = None
                 except Exception as e:  # keep the loop going; log each new error once
-                    if repr(e) != last_error:
-                        last_error = repr(e)
+                    self.last_state = None   # don't show a stale track as if all is well
+                    tb = traceback.extract_tb(e.__traceback__)[-1]
+                    where = (type(e), tb.filename, tb.lineno)   # not repr: messages vary per call
+                    if where != last_error:
+                        last_error = where
                         log.exception("Error in the main loop; carrying on")
                 self._stop.wait(TICK)
             log.info("Off air.")

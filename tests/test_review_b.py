@@ -135,3 +135,26 @@ def test_old_break_audio_is_deleted_once_out_of_history(host, tmp_path, monkeypa
     monkeypatch.setattr(loop_mod, "sound_seconds", lambda p: 1.0)
     loop_mod.RadioHost.generate(host, T(2), T(1))
     assert not old.exists() and kept.exists() and fresh.exists()   # fresh: maybe still being made
+
+
+@pytest.mark.parametrize("content", ['{"original": "loud"}', '[]'])
+def test_malformed_state_file_is_dropped(tmp_path, monkeypatch, content):
+    f = tmp_path / "ducked.json"
+    f.write_text(content)
+    monkeypatch.setattr(ducking, "STATE_FILE", f)
+    monkeypatch.setattr(ducking, "player_streams", lambda b=(): {3: 30})
+    monkeypatch.setattr(ducking, "_set", lambda i, v: None)
+    assert ducking.Ducker.recover() and not f.exists()
+
+
+def test_loop_survives_a_failing_recover_and_clears_state(host, monkeypatch):
+    calls = []
+
+    def recover():
+        calls.append(1)
+        host._stop.set()
+        raise ValueError(f"bad {len(calls)}")
+    host.last_state = object()
+    monkeypatch.setattr(loop_mod.Ducker, "recover", staticmethod(recover))
+    host.run()
+    assert calls and host.last_state is None

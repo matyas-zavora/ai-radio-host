@@ -1379,9 +1379,10 @@ class App(Adw.Application):
 
     def do_startup(self):
         Adw.Application.do_startup(self)
-        if not Ducker.recover():   # a volume left lowered and Spotify not open yet: retry
-            # until on air, where the loop retries (on its own thread, so never mid-duck)
-            GLib.timeout_add_seconds(10, lambda: not self.running and not Ducker.recover())
+        Ducker.recover()
+        # A volume left lowered while Spotify was closed: retry for the app's lifetime (cheap with
+        # no state file); only off air, on air the loop retries on its own thread, never mid-duck.
+        GLib.timeout_add_seconds(10, lambda: self.running or Ducker.recover() or True)
         css = Gtk.CssProvider()
         css.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(

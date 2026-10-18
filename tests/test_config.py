@@ -99,3 +99,12 @@ def test_multiline_personality_round_trips(tmp_path):
     again = load_config(path)
     assert again.host.personality == text and again.host.profiles["Nora"] == text
     assert list(tmp_path.iterdir()) == [path]          # no leftover temp file
+
+
+def test_save_through_a_symlink_keeps_it(tmp_path):
+    real = tmp_path / "real.toml"
+    real.write_text("")
+    link = tmp_path / "config.toml"
+    link.symlink_to(real)
+    save_config(Config(), link)
+    assert link.is_symlink() and "[station]" in real.read_text()

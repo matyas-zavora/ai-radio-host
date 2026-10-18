@@ -145,14 +145,22 @@ class Ducker:
         """After a crash mid-duck, put the music back to its original volume.
         False while that's still owed (the player isn't running): call again later."""
         try:
-            saved = json.loads(STATE_FILE.read_text())
-        except (OSError, ValueError):
+            text = STATE_FILE.read_text()   # no file (the usual case): returns before any process
+        except OSError:
             return True
-        streams = player_streams(tuple(saved.get("binaries", PLAYER_BINARIES)))
+        try:
+            saved = json.loads(text)
+            binaries = tuple(saved.get("binaries", PLAYER_BINARIES))
+            original = int(saved.get("original", 100))
+        except (ValueError, TypeError, AttributeError, KeyError):   # unreadable: retrying won't help
+            log.warning("Ignoring a malformed %s", STATE_FILE)
+            STATE_FILE.unlink(missing_ok=True)
+            return True
+        streams = player_streams(binaries)
         if not streams:
             return False   # keep the file: the player brings back its lowered volume when it starts
         for index in streams:
-            _set(index, int(saved.get("original", 100)))
+            _set(index, original)
         STATE_FILE.unlink(missing_ok=True)
         log.info("Restored the music volume left lowered earlier")
         return True
