@@ -576,6 +576,7 @@ def test_handover_saves_the_new_host_and_voice(station, tmp_path):
 
 
 def test_app_counts_when_the_station_is_named(host):
+    host.cfg.station.name = ""
     assert not host.mention_station("")              # no name: never
     host.cfg.station.name, host.cfg.station.every = "Segue FM", 3
     host.breaks_written = 0

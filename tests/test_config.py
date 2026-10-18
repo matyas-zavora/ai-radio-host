@@ -84,7 +84,7 @@ def test_each_host_keeps_its_own_voice(tmp_path):
 
 def test_station_and_rotation_round_trip(tmp_path):
     cfg = Config()
-    assert (cfg.station.name, cfg.rotation.enabled, cfg.rotation.minutes) == ("", False, 60)
+    assert (cfg.station.name, cfg.rotation.enabled, cfg.rotation.minutes) == ("Segue FM", False, 60)
     cfg.station.name, cfg.rotation.enabled, cfg.rotation.minutes = 'Segue "FM"', True, 45
     again = load_config(save_config(cfg, tmp_path / "config.toml"))
     assert again.station.every == 4

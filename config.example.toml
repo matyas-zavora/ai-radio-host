@@ -3,7 +3,7 @@
 # Secrets (API keys) go in .env, not here.
 
 [station]
-name = ""                 # "You're listening to ..."; "" = never
+name = "Segue FM"         # "You're listening to ..."; "" = never
 every = 4                 # the name in the first break, every 4th after it, and every handover
 say_as = ""               # how the station IDs' voice says the name ("" = as written)
 

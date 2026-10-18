@@ -972,6 +972,8 @@ class Window(Adw.ApplicationWindow):
             return
         on = station_id.wanted(cfg)
         self.st_say.set_visible(on)
+        if not cfg.station.say_as.strip():     # show how it's said now, not an empty field
+            self.st_say.set_text(station_id.spoken(cfg, cfg.host.language))
         self.st_group.set_description(
             "Station IDs are on (Settings → Breaks): changing the station name or how it's said "
             "makes new ones in the background, about 10 seconds, with the host's voice engine "

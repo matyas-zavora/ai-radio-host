@@ -52,6 +52,7 @@ def test_a_new_name_or_pronunciation_means_new_clips(tmp_path, monkeypatch):
     assert sid.folder(a) == sid.folder(cfg("Radio Nova"))
     assert sid.spoken(a, "en") == "Radio Nova!" and sid.spoken(b, "en") == "Rádio Nóva"
     assert sid.spoken(cfg(), "cs") == sid.DEFAULT_SAY["cs"]
+    assert sid.spoken(cfg(say="Segway F M!", lang="cs"), "cs") == sid.DEFAULT_SAY["cs"]
     assert not sid.is_default(cfg("Segue FM", say="Seg way"))   # own pronunciation: made here
     assert sid.available(a) == []                                 # nothing made yet
 

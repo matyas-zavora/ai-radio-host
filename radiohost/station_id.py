@@ -56,7 +56,7 @@ Speak = Callable[[str, str], np.ndarray]     # (text, voice kind) -> mono audio 
 def is_default(cfg: Config) -> bool:
     """Segue FM (or no name) said the default way: the clips that ship with the app."""
     return cfg.station.name.strip().casefold() in ("", DEFAULT_NAME.casefold()) \
-        and not cfg.station.say_as.strip()
+        and cfg.station.say_as.strip() in ("", *DEFAULT_SAY.values())
 
 
 def wanted(cfg: Config) -> bool:
@@ -66,10 +66,10 @@ def wanted(cfg: Config) -> bool:
 
 def spoken(cfg: Config, lang: str) -> str:
     """What the voice reads for the name: 'How to say it', or the name itself."""
+    if is_default(cfg):        # each language's own spelling, whichever one the field shows
+        return DEFAULT_SAY.get(lang, DEFAULT_SAY["en"])
     if cfg.station.say_as.strip():
         return cfg.station.say_as.strip()
-    if is_default(cfg):
-        return DEFAULT_SAY.get(lang, DEFAULT_SAY["en"])
     return cfg.station.name.strip() + "!"
 
 
