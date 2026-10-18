@@ -253,7 +253,10 @@ def _toml_value(v) -> str:
         v = str(v).replace(str(Path.home()), "~", 1)
     if isinstance(v, list):
         return "[" + ", ".join(_toml_value(x) for x in v) + "]"
-    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # TOML basic strings can't hold raw newlines/control chars (multi-line personalities)
+    esc = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return '"' + "".join(esc.get(c) or (f"\\u{ord(c):04x}" if ord(c) < 32 or ord(c) == 127 else c)
+                         for c in str(v)) + '"'
 
 
 def save_config(cfg: Config, path: Path | None = None) -> Path:
@@ -287,7 +290,9 @@ def save_config(cfg: Config, path: Path | None = None) -> Path:
         lines += [f"{k if re.fullmatch(r'[A-Za-z0-9_-]+', k) else _toml_value(k)} = {_toml_value(v)}"
                   for k, v in values.items()]
         lines.append("")
-    path.write_text("\n".join(lines))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines))
+    tmp.replace(path)   # atomic: a crash mid-write never leaves a half config.toml
     cfg.source = path
     return path
 

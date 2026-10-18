@@ -117,8 +117,10 @@ def ensure(cfg: Config, done: Callable[[str], None] | None = None) -> bool:
         try:
             n = generate(make_speaker(cfg), cfg.host.language, spoken(cfg, cfg.host.language),
                          target, voices=_voices(cfg))
+            with _lock:
+                busy = set(_making)                      # another thread may still be making one
             for old in CACHE_ROOT.iterdir():             # earlier names: no longer needed
-                if old.is_dir() and old != target:
+                if old.is_dir() and old != target and old not in busy:
                     shutil.rmtree(old, ignore_errors=True)
             msg = f"{n} station IDs for {cfg.station.name.strip()} are ready."
         except Exception as e:   # TTS errors, disk full: breaks use the plain sounds meanwhile
@@ -132,11 +134,6 @@ def ensure(cfg: Config, done: Callable[[str], None] | None = None) -> bool:
             done(msg)
     threading.Thread(target=work, name="radiohost-station-id", daemon=True).start()
     return True
-
-
-def making(cfg: Config) -> bool:
-    with _lock:
-        return folder(cfg) in _making
 
 
 def _voices(cfg: Config) -> tuple[str, ...]:

@@ -95,3 +95,16 @@ def test_no_clear_syllable_means_no_roll():
     assert sid.first_syllable(hum) == 0
     clip = sid.make_clip(hum, hum[:5000], hum[:5000], "deep", "arp")
     assert np.isfinite(clip).all()
+
+
+def test_cleanup_keeps_a_folder_another_thread_is_still_making(tmp_path, monkeypatch):
+    monkeypatch.setattr(sid, "CACHE_ROOT", tmp_path)
+    monkeypatch.setattr(sid, "make_speaker", lambda c: fake_voice)
+    busy = tmp_path / "busy"
+    busy.mkdir()
+    monkeypatch.setattr(sid, "_making", {busy})
+    import threading
+    finished = threading.Event()
+    assert sid.ensure(cfg("Radio Nova"), lambda m: finished.set())
+    assert finished.wait(120)
+    assert busy.exists()

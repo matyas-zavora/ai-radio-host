@@ -8,6 +8,7 @@ import signal
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import gi
@@ -17,9 +18,10 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from .audio import AudioError, ClipPlayer, pick_jingle, sound_seconds  # noqa: E402
-from .config import (CONFIG_DIR, DEFAULT_PERSONALITY, DEV, LANGUAGES, PROJECT_DIR, Config,  # noqa: E402
-                     add_host, delete_host, load_config, save_config, switch_host, update_host,
-                     voice_engine)
+from .config import (DEFAULT_PERSONALITY, LANGUAGES, Config, add_host, delete_host,  # noqa: E402
+                     env_file, load_config, save_config, switch_host, update_host, voice_engine)
+from .ducking import Ducker  # noqa: E402
+from .models import _fmt  # noqa: E402
 from .spotify_api import NotAuthorized, SpotifyClient  # noqa: E402
 from . import voices as voice_catalog  # noqa: E402
 from . import station_id  # noqa: E402
@@ -98,11 +100,6 @@ CSS = """
 .onair-caption { margin-top: 10px; }
 .onair-sign .timer { font-size: 20px; letter-spacing: 3px; font-weight: 800; }
 """
-
-
-def _fmt(ms: int) -> str:
-    s = max(0, ms) // 1000
-    return f"{s // 60}:{s % 60:02d}"
 
 
 def _combo(title: str, items: list[str], current: str, labels: list[str] | None = None):
@@ -464,7 +461,7 @@ class Window(Adw.ApplicationWindow):
             self.mic_next.set_visible(bool(subtitle))
         entries = list(self.app.history)
         # rebuild on a new break, and when a break's audio is ready (adds its ▶ button)
-        if (len(entries), sum(bool(e["audio"]) for e in entries)) != self.history_len:
+        if self._history_key(entries) != self.history_len:
             self._rebuild_history(entries)
         return True
 
@@ -490,7 +487,12 @@ class Window(Adw.ApplicationWindow):
                 row.add_suffix(btn)
             self.history_group.add(row)
             self.history_rows.append(row)
-        self.history_len = (len(entries), sum(bool(e["audio"]) for e in entries))
+        self.history_len = self._history_key(entries)
+
+    @staticmethod
+    def _history_key(entries: list[dict]) -> tuple:
+        # the newest entry, not the count: the history is capped, so its length stops changing
+        return (id(entries[-1]) if entries else 0, sum(bool(e["audio"]) for e in entries))
 
     def _play(self, path: Path, sample: bool = False) -> None:
         clip = self._clip()
@@ -647,8 +649,7 @@ class Window(Adw.ApplicationWindow):
             g.add(w)
         page.add(g)
 
-        env_file = (PROJECT_DIR if DEV else CONFIG_DIR) / ".env"
-        g = Adw.PreferencesGroup(title="Accounts", description=f"Keys live in {env_file}")
+        g = Adw.PreferencesGroup(title="Accounts", description=f"Keys live in {env_file()}")
         self.acc_spotify = Adw.ActionRow(title="Spotify")
         self.acc_login = Gtk.Button(label="Log in", valign=Gtk.Align.CENTER)
         self.acc_login.connect("clicked", self._spotify_login)
@@ -1364,7 +1365,7 @@ class App(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.window: Window | None = None
         self.host = None
-        self.history: list[dict] = []   # every break since the app opened, across host restarts
+        self.history: deque[dict] = deque(maxlen=50)   # recent breaks, across host restarts
         self.thread: threading.Thread | None = None
         self.held = False
         self.tray = None
@@ -1378,6 +1379,9 @@ class App(Adw.Application):
 
     def do_startup(self):
         Adw.Application.do_startup(self)
+        if not Ducker.recover():   # a volume left lowered and Spotify not open yet: retry
+            # until on air, where the loop retries (on its own thread, so never mid-duck)
+            GLib.timeout_add_seconds(10, lambda: not self.running and not Ducker.recover())
         css = Gtk.CssProvider()
         css.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(

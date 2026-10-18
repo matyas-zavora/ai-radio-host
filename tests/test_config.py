@@ -89,3 +89,13 @@ def test_station_and_rotation_round_trip(tmp_path):
     again = load_config(save_config(cfg, tmp_path / "config.toml"))
     assert again.station.every == 4
     assert (again.station.name, again.rotation.enabled, again.rotation.minutes) == ('Segue "FM"', True, 45)
+
+
+def test_multiline_personality_round_trips(tmp_path):
+    cfg = Config()
+    text = 'Line one\nline\ttwo, says "hi" and C:\\path\r\x01 end'
+    add_host(cfg.host, "Nora", text)
+    path = save_config(cfg, tmp_path / "config.toml")
+    again = load_config(path)
+    assert again.host.personality == text and again.host.profiles["Nora"] == text
+    assert list(tmp_path.iterdir()) == [path]          # no leftover temp file

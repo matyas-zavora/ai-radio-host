@@ -7,21 +7,19 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from .audio import ClipPlayer, pick_jingle, sound_seconds
 from .config import CACHE_DIR, Config, load_config, save_config, switch_host
-
-SESSION_START = time.time()   # break clips from this run are kept until the next run
 from .ducking import Ducker
 from .facts import FactFinder
-from .models import PlayerState, Track
+from .models import PlayerState, Track, _fmt
 from .player import PlayerControl, PlayerUnavailable
 from .script import ScriptWriter
 from .spotify_api import RateLimited, SpotifyClient, SpotifyError
-from .tts import TTSProvider, build_tts, wav_seconds
+from .tts import TTSProvider, build_tts
 
 log = logging.getLogger("radiohost")
 
@@ -59,7 +57,6 @@ class Plan:
     kind: str | None = None       # "" | "farewell" | "arrival", fixed at the first generation
     other_host: str = ""          # farewell: who takes over; arrival: who handed over
     wanted: str | None = None     # the requested handover when the kind was decided
-    notes: list[str] = field(default_factory=list)
 
     @property
     def ready(self) -> Break | None:
@@ -184,14 +181,18 @@ class RadioHost:
         audio, seconds = None, len(script.split()) / 2.4
         if not self.dry_run:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            for old in CACHE_DIR.glob("break-*.wav"):   # clips left from earlier runs
-                if old.stat().st_mtime < SESSION_START:
-                    old.unlink(missing_ok=True)
+            keep = {Path(e["audio"]).name for e in list(self.history) if e["audio"]}
+            for old in CACHE_DIR.glob("break-*.wav"):   # clips that dropped out of the history
+                try:
+                    if old.name not in keep and old.stat().st_mtime < time.time() - 600:  # 600: not one being made
+                        old.unlink(missing_ok=True)
+                except FileNotFoundError:   # another break's cleanup got there first
+                    pass
             audio = self.tts.synthesize(script, CACHE_DIR / f"break-{int(time.time() * 1000)}.wav")
             if self._jingle:
                 self._add_bed(audio)
             entry["audio"] = audio
-            seconds = wav_seconds(audio)
+            seconds = sound_seconds(audio)
             log.info("Audio ready: %.1fs clip via %s (%.1fs to prepare)",
                      seconds, self.tts.name, time.monotonic() - t0)
         return Break(nxt, script, audio, seconds)
@@ -274,15 +275,24 @@ class RadioHost:
 
     def run(self) -> None:
         n = self.cfg.brk.every_n_tracks
-        Ducker.recover()
         log.info("Radio host on air%s: break every %d track%s, language %s, model %s",
                  " (DRY RUN)" if self.dry_run else "", n, "s" if n != 1 else "",
                  self.cfg.host.language,
                  self.cfg.llm.model if self.cfg.llm.provider == "anthropic"
                  else f"{self.cfg.llm.ollama_model} (Ollama)")
+        last_error, next_recover = "", 0.0
         try:
             while not self._stop.is_set():
-                self.tick()
+                if time.monotonic() >= next_recover:   # a volume still owed (Spotify was closed)
+                    Ducker.recover()
+                    next_recover = time.monotonic() + 10
+                try:
+                    self.tick()
+                    last_error = ""
+                except Exception as e:  # keep the loop going; log each new error once
+                    if repr(e) != last_error:
+                        last_error = repr(e)
+                        log.exception("Error in the main loop; carrying on")
                 self._stop.wait(TICK)
             log.info("Off air.")
         finally:
@@ -557,7 +567,7 @@ class RadioHost:
                 saved = load_config(self.cfg.source)
                 switch_host(saved, name)
                 save_config(saved)
-            except (OSError, ValueError) as e:
+            except (OSError, ValueError, KeyError) as e:   # KeyError: deleted in the app meanwhile
                 log.warning("Couldn't save the new host: %s", e)
 
     # ---------- the break ----------
@@ -576,37 +586,42 @@ class RadioHost:
             return
         p.done, self.force_break, self.counter, self.cur_counted = True, False, 0, True
         log.info("ON AIR over the music: introducing %s", brk.next)
-        self.clip.start(brk.audio)
-        self.talk_ends_at = time.monotonic() + brk.seconds
-        self.talking = brk.next
         ending, coming = state.track, brk.next
         user_paused = False
-        while self.clip.running():
-            time.sleep(0.2)
-            ducker.hold()
-            if self._stop.is_set():
-                self.clip.stop()
-                break
-            try:
-                s = self.player.state()
-            except PlayerUnavailable:
-                continue
-            if s is None or s.track is None:
-                continue
-            if s.status == "Paused":
-                log.info("You paused; stopping the break")
-                self.clip.stop()
-                user_paused = True
-                break
-            if not (s.track.same_as(ending) or s.track.same_as(coming)):
-                log.info("You changed the song; stopping the break")
-                self.clip.stop()
-                break
-        self.talking = None
-        if err := self.clip.failed():
-            log.warning("Clip playback failed: %s", err)
-        self.last_break_for = coming
-        ducker.restore(300 if user_paused else self.cfg.brk.fade_up_ms)
+        try:
+            self.clip.start(brk.audio)
+            self.talk_ends_at = time.monotonic() + brk.seconds
+            self.talking = brk.next
+            while self.clip.running():
+                time.sleep(0.2)
+                ducker.hold()
+                if self._stop.is_set():
+                    self.clip.stop()
+                    break
+                try:
+                    s = self.player.state()
+                except PlayerUnavailable:
+                    continue
+                if s is None or s.track is None:
+                    continue
+                if s.status == "Paused":
+                    log.info("You paused; stopping the break")
+                    self.clip.stop()
+                    user_paused = True
+                    break
+                if not (s.track.same_as(ending) or s.track.same_as(coming)):
+                    log.info("You changed the song; stopping the break")
+                    self.clip.stop()
+                    break
+            if err := self.clip.failed():
+                log.warning("Clip playback failed: %s", err)
+            self.last_break_for = coming
+        except Exception:
+            self.clip.stop()
+            raise
+        finally:   # never leave the music lowered, whatever went wrong
+            self.talking = None
+            ducker.restore(300 if user_paused else self.cfg.brk.fade_up_ms)
         log.info("Back to the music")
 
     def _wait_until_paused(self, polls: int = 10) -> None:
@@ -641,16 +656,16 @@ class RadioHost:
         try:
             while self.clip.running():
                 time.sleep(0.2)
+                if self._stop.is_set():
+                    log.info("Stopping: ending the break early")
+                    self.clip.stop()
+                    return "stop"
                 try:
                     s = self.player.state()
                 except PlayerUnavailable:
                     continue
                 if s is None:
                     continue
-                if self._stop.is_set():
-                    log.info("Stopping: ending the break early")
-                    self.clip.stop()
-                    return "stop"
                 if s.playing or (s.track and not s.track.same_as(expected)):
                     log.info("You took over playback; stopping the break")
                     self.clip.stop()
@@ -705,9 +720,23 @@ class RadioHost:
         faded_in = False
         try:
             faded_in = self._talk(brk, sounds, expected, late, ducker)
+        except Exception:   # the break broke after the pause: never leave Spotify paused
+            self.clip.stop()
+            self.talking = None
+            self._resume(expected)
+            raise
         finally:
             if ducker and not faded_in:
                 ducker.restore(0)   # never leave the music silent (you pressed play, we quit…)
+
+    def _resume(self, expected: Track) -> None:
+        """Press play again, unless the user already took over playback."""
+        try:
+            s = self.player.state()
+            if s is not None and s.status == "Paused" and s.track and s.track.same_as(expected):
+                self.player.play()
+        except Exception as e:  # noqa: BLE001
+            log.error("Could not resume playback (%s) — press play in Spotify", e)
 
     def _talk(self, brk: Break, sounds: list, expected: Track, late: bool, ducker) -> bool:
         """Play the break's sounds while paused, then resume. True if the next song was faded
@@ -753,7 +782,3 @@ class RadioHost:
         log.error("Could not resume playback — press play in Spotify")
         return False
 
-
-def _fmt(ms: int) -> str:
-    s = ms // 1000
-    return f"{s // 60}:{s % 60:02d}"

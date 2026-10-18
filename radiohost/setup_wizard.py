@@ -410,7 +410,11 @@ class SetupWizard(Adw.Dialog):
             dest = CONFIG_DIR / "gcp-tts-key.json"
             dest.parent.mkdir(parents=True, exist_ok=True)
             if src.resolve() != dest.resolve():
-                shutil.copyfile(src, dest)
+                tmp = dest.with_suffix(".tmp")
+                tmp.unlink(missing_ok=True)
+                tmp.touch(mode=0o600)   # private before the key is written, never world-readable
+                shutil.copyfile(src, tmp)
+                tmp.replace(dest)
             dest.chmod(0o600)
             set_env({"GOOGLE_APPLICATION_CREDENTIALS": str(dest)})
             self.google_key_ok = True

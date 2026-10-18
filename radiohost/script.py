@@ -27,6 +27,8 @@ WORDS_PER_SECOND = {"en": 2.5, "cs": 2.2}
 # USD per million tokens (input, output), for the cost line in the log
 PRICES = {"claude-sonnet-5": (2.0, 10.0), "claude-haiku-4-5": (1.0, 5.0),
           "claude-opus-5": (5.0, 25.0)}
+# These models reject output_config.effort with a 400
+NO_EFFORT = ("claude-haiku-4-5", "claude-sonnet-4-5")
 
 SYSTEM_TEMPLATE = """\
 You are the voice of a personal radio show. Persona: {personality}.{name_line}
@@ -165,10 +167,11 @@ class ScriptWriter:
             values.update(prev_song=base_title(previous.title),
                           prev_artist=_join_artists(previous.artists, self.lang))
         values = {k: speakable(v) for k, v in values.items()}
-        text = PLACEHOLDER.sub(lambda m: values.get((m.group(1) or "").lower(), m.group(0)), text)
-        if PLACEHOLDER.search(text):
-            raise ScriptError(f"unknown placeholder left in script: {PLACEHOLDER.search(text).group(0)}")
-        return text
+        # check before filling: a real title may contain braces, e.g. "{Intro}"
+        for m in PLACEHOLDER.finditer(text):
+            if (m.group(1) or "").lower() not in values:
+                raise ScriptError(f"unknown placeholder left in script: {m.group(0)}")
+        return PLACEHOLDER.sub(lambda m: values[m.group(1).lower()], text)
 
     def write(self, next_track: Track, facts: Facts, previous: Track | None = None,
               kind: str = "", other_host: str = "", station: bool = False,
@@ -192,7 +195,8 @@ class ScriptWriter:
                 model=self.llm.model,
                 max_tokens=4000,
                 system=self.system,
-                output_config={"effort": self.llm.effort},
+                **({} if self.llm.model.startswith(NO_EFFORT) else
+                   {"output_config": {"effort": self.llm.effort}}),
                 messages=[{"role": "user", "content": user}],
             )
         except anthropic.APIConnectionError as e:

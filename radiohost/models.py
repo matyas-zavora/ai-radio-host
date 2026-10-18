@@ -80,3 +80,8 @@ class Facts:
 
     def __bool__(self) -> bool:
         return bool(self.items)
+
+
+def _fmt(ms: int) -> str:
+    s = max(0, ms) // 1000
+    return f"{s // 60}:{s % 60:02d}"

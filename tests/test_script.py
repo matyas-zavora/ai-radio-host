@@ -85,3 +85,26 @@ def test_only_the_first_two_artists_are_read():
     from radiohost.models import Track
     many = Track("Friday", ("Riton", "Nightcrawlers", "Mufasa & Hypeman", "Dopamine"))
     assert writer().fill("{artist}", many, None) == "Riton and Nightcrawlers"
+
+
+def test_braces_in_a_real_title_are_not_a_placeholder():
+    intro = Track("{Intro}", ("Queen",))
+    assert writer().fill("Here's {song} by {artist}.", intro, None) == "Here's {Intro} by Queen."
+
+
+def test_effort_only_sent_to_models_that_support_it():
+    from types import SimpleNamespace as NS
+    sent = []
+
+    class Messages:
+        def create(self, **kw):
+            sent.append(kw)
+            return NS(usage=NS(input_tokens=1, output_tokens=1), stop_reason="end_turn",
+                      content=[NS(type="text", text="Hi.")])
+
+    w = writer()
+    w.client = NS(messages=Messages())
+    for model in ("claude-haiku-4-5", "claude-sonnet-5"):
+        w.llm = LLMConfig(provider="anthropic", model=model)
+        assert w._claude("go") == "Hi."
+    assert "output_config" not in sent[0] and "effort" in sent[1]["output_config"]
