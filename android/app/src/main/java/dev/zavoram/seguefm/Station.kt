@@ -59,6 +59,13 @@ class Station(private val ctx: Context, private val s: Settings, private val log
     val history = ArrayDeque<Break>()
 
     private var cur: Track? = null
+    private var curDuration = 0L
+    private var curPlaying = false
+    /** How early Spotify ends songs (crossfade, Automix), learned from the last few songs and
+     *  remembered: every timing below counts to this point, not to the song's listed length. */
+    private val gaps = ArrayDeque<Long>()
+    @Volatile var endGapMs = ctx.getSharedPreferences("segue", Context.MODE_PRIVATE).getLong("end_gap", 0)
+        private set
     private var curMaxPos = 0L
     private var curCounted = false
     private var breaksWritten = 0
@@ -133,7 +140,7 @@ class Station(private val ctx: Context, private val s: Settings, private val log
             p.kind == "farewell" -> "ready, a farewell to ${p.otherHost.ifEmpty { "the next host" }}"
             else -> "ready"
         }
-        return "Break in ${fmt(st.remainingMs - lead)} · $what"
+        return "Break in ${fmt(st.remainingMs - endGapMs - lead)} · $what"
     }
 
     val talkRemainingMs get() = if (talking != null) maxOf(0, talkEndsAt - SystemClock.elapsedRealtime()) else 0
@@ -143,6 +150,8 @@ class Station(private val ctx: Context, private val s: Settings, private val log
         lastState = st
         if (st == null) return
         if (!st.track.sameAs(cur)) onTrackChange(st) else curMaxPos = maxOf(curMaxPos, st.positionMs)
+        curDuration = st.durationMs
+        curPlaying = st.playing
 
         if (counter + 1 < s.everyN && !forceBreak) return   // no break after this song
         val p = plan ?: Plan(st.track).also { plan = it; log("Break due after this song (${st.track})") }
@@ -155,7 +164,7 @@ class Station(private val ctx: Context, private val s: Settings, private val log
                 return cancel(p, "making the break failed: ${e?.message ?: e}", "error")
             }
         }
-        val rem = st.remainingMs
+        val rem = st.remainingMs - endGapMs
         val nxt = st.next
         when {
             nxt == null -> if (rem < MIN_REGEN_MS) return cancel(p, "Spotify's queue is empty", "music")
@@ -177,7 +186,7 @@ class Station(private val ctx: Context, private val s: Settings, private val log
         }
         if (s.transition == "duck") {
             val startAt = (brk.seconds * 500).toLong() + FADE_MS   // the next song starts mid-clip
-            if (rem <= startAt && st.durationMs >= startAt + 5000) return breakNow(p, brk, duck = true)
+            if (rem <= startAt && st.durationMs - endGapMs >= startAt + 5000) return breakNow(p, brk, duck = true)
         }
         if (jingleFade && rem <= fadeLeadMs()) return breakNow(p, brk, duck = false, fade = true)
         if (rem <= s.leadMs) breakNow(p, brk, duck = false)
@@ -188,6 +197,8 @@ class Station(private val ctx: Context, private val s: Settings, private val log
 
     private fun onTrackChange(st: PlayerState) {
         val prev = cur
+        val gap = curDuration - curMaxPos   // how much of the last song was left when it changed
+        if (prev != null && curPlaying && gap in 0..MAX_GAP_MS) learnGap(gap)
         if (prev != null && !curCounted) {
             if (curMaxPos >= s.minPlayedSeconds * 1000L) counter++
             else log("Not counted: $prev (played only ${curMaxPos / 1000}s)")
@@ -198,6 +209,20 @@ class Station(private val ctx: Context, private val s: Settings, private val log
         curMaxPos = st.positionMs
         curCounted = false
         log("Now playing: ${st.track} (${counter}/${s.everyN} toward the next break)")
+    }
+
+    /** The largest of the last five natural song ends (a skip near the end counts too: harmless,
+     *  the break just comes a little early). */
+    private fun learnGap(gap: Long) {
+        gaps.addLast(gap)
+        while (gaps.size > 5) gaps.removeFirst()
+        val g = gaps.max().let { if (it < 1500) 0 else it + TICK }   // a tick's jitter isn't a crossfade
+        if (g != endGapMs) {
+            endGapMs = g
+            ctx.getSharedPreferences("segue", Context.MODE_PRIVATE).edit().putLong("end_gap", g).apply()
+            log(if (g == 0L) "Spotify plays songs to the end" else
+                "Spotify ends songs about ${(g + 500) / 1000}s early (crossfade or Automix); breaks start that much earlier")
+        }
     }
 
     private fun prepare(p: Plan, next: Track, previous: Track) {
@@ -368,6 +393,9 @@ class Station(private val ctx: Context, private val s: Settings, private val log
         } finally {
             talking = null
             if (fade) setVolume(0)   // the next song comes in silent and fades up
+            // paused before Spotify's crossfade: the old song's last seconds would play after the
+            // host introduced the next one, so go straight to it
+            if (!duck && endGapMs > 0) spotify.next()
             audio.abandonAudioFocusRequest(focus)
             try {
                 if (!duck) {
@@ -410,6 +438,7 @@ class Station(private val ctx: Context, private val s: Settings, private val log
     companion object {
         private const val TAG = "SegueStation"
         const val TICK = 250L
+        const val MAX_GAP_MS = 15_000L     // longer than this before the end: you skipped, not a crossfade
         const val MIN_REGEN_MS = 15_000L   // don't start (re)writing a break with less time left than this
         const val FADE_MS = 1_500L
         const val FADE_UP_MS = 3_000L

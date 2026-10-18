@@ -53,8 +53,8 @@ fun OnAirScreen(a: MainActivity, pad: PaddingValues) {
     a.tick.intValue; Settings.rev.intValue   // redraw twice a second and on every settings change
     val s = a.s
     val st = RadioService.running
-    val access = Spotify(a).hasAccess()
-    val ps = st?.lastState ?: if (access) Spotify(a).state() else null
+    val access = a.access
+    val ps = st?.lastState ?: a.offAirState
     Page(s.stationName.ifBlank { "Segue FM" }, pad) {
         if (!access || s.claudeKey.isBlank()) Section("Before the first break") {
             if (!access) Line("Let Segue FM see what Spotify plays", "Notification access, nothing else") {
@@ -118,18 +118,18 @@ private fun OnAirSign(a: MainActivity, st: Station?) {
             }
             if (on) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val canRequest = !talking && !st.breakDue && !st.forceBreak
-                Button({ st.requestBreak() }, enabled = canRequest,
+                Button({ st.requestBreak(); a.refresh() }, enabled = canRequest,
                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = OnAirRed,
                            disabledContainerColor = Color.White.copy(alpha = 0.25f), disabledContentColor = Color.White.copy(alpha = 0.7f))) {
                     Icon(Icons.Outlined.Campaign, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                     Text(when { canRequest -> "Break after this song"; st.forceBreak -> "Break requested"; else -> "Break coming up" })
                 }
                 Spacer(Modifier.weight(1f))
-                Button({ RadioService.stop(a) }, colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.25f), contentColor = Color.White)) {
+                Button({ RadioService.stop(a); a.refresh() }, colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.25f), contentColor = Color.White)) {
                     Text("Go off air")
                 }
-            } else Button({ RadioService.start(a) }, Modifier.fillMaxWidth().height(52.dp),
-                          enabled = a.s.claudeKey.isNotBlank() && Spotify(a).hasAccess(),
+            } else Button({ RadioService.start(a); a.refresh() }, Modifier.fillMaxWidth().height(52.dp),
+                          enabled = a.s.claudeKey.isNotBlank() && a.access,
                           colors = ButtonDefaults.buttonColors(containerColor = OnAirRed, contentColor = Color.White)) {
                 Text("Go on air", style = MaterialTheme.typography.titleMedium)
             }

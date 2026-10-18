@@ -62,6 +62,7 @@ fun HostScreen(a: MainActivity, pad: PaddingValues) {
                         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         modifier = Modifier.clickable {
                             if (st != null) st.requestHandover(h.name) else s.hostName = h.name
+                            a.refresh()
                         })
                 }
             }

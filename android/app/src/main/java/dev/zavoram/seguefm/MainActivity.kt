@@ -50,7 +50,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** The app: five tabs like the PC app's (On Air, Host, Settings, Stats, Log), in Material 3. */
@@ -59,6 +61,9 @@ class MainActivity : ComponentActivity() {
     private var replay: MediaPlayer? = null
     /** Bumped twice a second while the app is open: the live parts of the screens read it. */
     val tick = mutableIntStateOf(0)
+    /** Read off the UI thread (Spotify's queue is a big binder call): access and, off air, what plays. */
+    @Volatile var access = false
+    @Volatile var offAirState: PlayerState? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,7 +73,17 @@ class MainActivity : ComponentActivity() {
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         setContent {
             SegueTheme {
-                LaunchedEffect(Unit) { while (true) { delay(500); tick.intValue++ } }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        withContext(Dispatchers.IO) {
+                            val sp = Spotify(this@MainActivity)
+                            access = sp.hasAccess()
+                            offAirState = if (access && RadioService.running == null) sp.state() else null
+                        }
+                        tick.intValue++
+                        delay(500)
+                    }
+                }
                 App(this)
             }
         }
@@ -78,6 +93,9 @@ class MainActivity : ComponentActivity() {
         replay?.release()
         super.onDestroy()
     }
+
+    /** Redraw now, not at the next tick (after a button press). */
+    fun refresh() { tick.intValue++ }
 
     fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 

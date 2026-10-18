@@ -79,6 +79,11 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
                     Slider(s.bedLevel.toFloat(), { s.bedLevel = it.toInt() }, valueRange = 4f..40f)
                 }
             }
+            val gap = a.getSharedPreferences("segue", 0).getLong("end_gap", 0)
+            if (gap > 0) Text("Spotify ends songs about ${(gap + 500) / 1000} s early (Crossfade or Automix), so breaks " +
+                              "start that much before the end. For breaks right at the end, turn both off in Spotify → " +
+                              "Settings → Playback.", style = MaterialTheme.typography.bodySmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Voice volume: ${s.voiceVolume} %", style = MaterialTheme.typography.bodyLarge)
             Slider(s.voiceVolume.toFloat(), { s.voiceVolume = it.toInt() }, valueRange = 20f..100f)
         }
@@ -105,7 +110,7 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
             }
         }
         Section("Phone") {
-            Line("Notification access", if (Spotify(a).hasAccess()) "Allowed: Segue FM can see and pause Spotify" else "Needed to see what Spotify plays") {
+            Line("Notification access", if (a.access) "Allowed: Segue FM can see and pause Spotify" else "Needed to see what Spotify plays") {
                 OutlinedButton({ a.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
                     Icon(Icons.Outlined.NotificationsActive, null, Modifier.size(18.dp))
                 }
