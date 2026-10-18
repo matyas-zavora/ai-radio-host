@@ -8,12 +8,20 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import org.json.JSONObject
 import java.util.zip.InflaterInputStream
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Settings and the Claude key from the PC app (Settings → Accounts → Send to phone; see phone.py).
- * Everything is in the QR code itself: zlib-compressed JSON, base64url.
+ * Everything is in the QR code itself: zlib-compressed JSON, AES-GCM with a key both apps have,
+ * base64url. shortcut: the key is in the open-source code, so this only hides the data from a
+ * casual scan; use a PIN-derived key if that ever matters.
  */
 object PcImport {
+    /** The same in phone.py. */
+    private val KEY = "864ac473f983065e3818991cdeeb503a47b6e235c37a22ab76c3ea577b81f566".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
     /** Google's scanner: its own camera screen, so this app needs no camera permission. */
     fun scan(activity: Activity, done: (String) -> Unit, failed: (String) -> Unit) {
         GmsBarcodeScanning.getClient(activity, GmsBarcodeScannerOptions.Builder()
@@ -27,10 +35,14 @@ object PcImport {
     /** Unpack and save; returns what was imported, for a message. */
     fun apply(qr: String, s: Settings): String {
         val uri = Uri.parse(qr)
-        val packed = uri.getQueryParameter("d")
+        val packed = uri.getQueryParameter("e")
         if (uri.scheme != "seguefm" || uri.host != "import" || packed == null)
             throw IllegalArgumentException("That's not a Segue FM code")
-        val zipped = Base64.decode(packed, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val sealed = Base64.decode(packed, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val zipped = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(KEY, "AES"), GCMParameterSpec(128, sealed, 0, 12))
+            doFinal(sealed, 12, sealed.size - 12)
+        }
         val d = JSONObject(String(InflaterInputStream(zipped.inputStream()).readBytes()))
         fun str(k: String, set: (String) -> Unit) = d.optString(k).takeIf { it.isNotEmpty() }?.let(set)
         str("claude_key") { s.claudeKey = it }

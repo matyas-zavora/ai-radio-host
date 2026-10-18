@@ -15,4 +15,5 @@ def test_everything_fits_a_scannable_code(monkeypatch):
     data = phone.read_qr(text)
     assert data["claude_key"].startswith("sk-ant-") and data["station"] == "Segue FM"
     assert "google_key" not in data
+    assert "sk-ant" not in text and "Segue" not in text   # a QR reader shows only noise
     assert segno.make(text, error="m").version <= 20   # stays easy to scan from a monitor
