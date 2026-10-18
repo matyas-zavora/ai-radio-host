@@ -60,6 +60,8 @@ class Station(private val ctx: Context, private val s: Settings, private val log
 
     private var cur: Track? = null
     private var curPlaying = false
+    /** A ready break whose song started early or after a skip: it plays once that song really plays. */
+    private var late: Plan? = null
     private var curMaxPos = 0L
     private var curCounted = false
     private var breaksWritten = 0
@@ -152,6 +154,14 @@ class Station(private val ctx: Context, private val s: Settings, private val log
         if (st == null) return
         if (!st.track.sameAs(cur)) onTrackChange(st) else curMaxPos = maxOf(curMaxPos, st.positionMs)
         curPlaying = st.playing
+        late?.let { p ->
+            when {
+                !st.track.sameAs(p.next) || st.positionMs >= LATE_BREAK_MS ->
+                    { late = null; cancel(p, "${st.track} didn't start in time for the break", "music") }
+                st.playing -> { late = null; breakNow(p, p.ready!!, duck = false, late = true); return }
+                else -> return   // Spotify is still loading the song
+            }
+        }
 
         if (counter + 1 < s.everyN && !forceBreak) return   // no break after this song
         val p = plan ?: Plan(st.track).also { plan = it; log("Break due after this song (${st.track})") }
@@ -211,9 +221,10 @@ class Station(private val ctx: Context, private val s: Settings, private val log
         val brk = p.ready
         // Spotify's Crossfade and Automix end songs early, by a different amount each time, so the
         // pause before the end never comes: break at the start of the next song instead
-        if (brk != null && st.track.sameAs(p.next) && st.playing && curPlaying && st.positionMs < LATE_BREAK_MS) {
-            log("The song ended early (Crossfade or Automix?): breaking at the start of ${st.track}")
-            breakNow(p, brk, duck = false, late = true)
+        // after a skip Spotify reports "buffering" for a moment: the tick plays it once it's playing
+        if (brk != null && st.track.sameAs(p.next) && curPlaying && st.positionMs < LATE_BREAK_MS) {
+            log("The song changed before the end (skip, Crossfade or Automix): breaking at the start of ${st.track}")
+            late = p
         } else cancel(p, if (p.next != null && !st.track.sameAs(p.next)) "${st.track} started instead of ${p.next}"
                          else "the song changed before the break", "music")
     }
