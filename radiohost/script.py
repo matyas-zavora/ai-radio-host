@@ -66,10 +66,9 @@ AND = {"en": "and", "cs": "a"}
 
 
 def _join_artists(artists: tuple[str, ...], lang: str) -> str:
-    names = list(dict.fromkeys(a for a in artists if a))   # "NOTION, NOTION" -> "NOTION"
-    if len(names) <= 1:
-        return names[0] if names else ""
-    return ", ".join(names[:-1]) + f" {AND.get(lang, 'and')} " + names[-1]
+    """The first two, like a DJ says them: five collaborators read out is a mouthful."""
+    names = list(dict.fromkeys(a for a in artists if a))[:2]   # "NOTION, NOTION" -> "NOTION"
+    return f" {AND.get(lang, 'and')} ".join(names)
 
 
 def speakable(name: str) -> str:

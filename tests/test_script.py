@@ -79,3 +79,9 @@ def test_capitals_are_read_as_words_not_letters():
     assert speakable("PŘÍLIŠ ŽLUŤOUČKÝ KŮŇ") == "Příliš Žluťoučký Kůň"
     for keep in ("AC/DC", "SZA", "MGMT", "Running Around", "DJ Snake"):
         assert speakable(keep) == keep
+
+
+def test_only_the_first_two_artists_are_read():
+    from radiohost.models import Track
+    many = Track("Friday", ("Riton", "Nightcrawlers", "Mufasa & Hypeman", "Dopamine"))
+    assert writer().fill("{artist}", many, None) == "Riton and Nightcrawlers"
