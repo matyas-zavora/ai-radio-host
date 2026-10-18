@@ -67,45 +67,43 @@ fun TourOffer(take: () -> Unit, later: () -> Unit) {
     }
 }
 
-/** What each part of the app does, one page per area, with the tab where it lives. */
+/** What each part of the app does, one page per area, with the real controls: what you set here sticks. */
 @Composable
-fun Tour(done: () -> Unit) = Walkthrough(8, "Start listening", done) { page ->
+fun Tour(a: MainActivity, done: () -> Unit) = Walkthrough(8, "Start listening", done, swipe = false) { page ->
     when (page) {
         0 -> Area(Icons.Outlined.Radio, "On Air", "The main screen") {
             Item("The sign", "Grey OFF, green READY while it waits for the next break, red ON AIR while the host talks. " +
                              "Under it: songs to go, then a countdown.")
             Item("Break after this song", "Want the host now? The next break comes after this song, whatever the count.")
             Item("Breaks", "Every break since going on air, with the script. Tap ▶ to hear one again.")
+            Item("Tip", "Everything on the next pages can be changed later in the Host and Settings tabs.")
         }
         1 -> Area(Icons.Outlined.Mic, "Hosts", "Host tab") {
             Item("More than one host", "Each has a name, a personality and a voice. The personality is plain words: " +
-                                       "\"an upbeat morning host who loves a pun\" is enough.")
-            Item("Changing hosts", "Tap a host to put them on the mic. While on air, the current host says goodbye in " +
-                                   "the next break and the new one introduces themselves.")
+                                       "\"an upbeat morning host who loves a pun\" is enough. Tap a host to put them on the mic.")
+            Section { HostsControls(a) }
+            HostEditor(a, a.s.host, RadioService.running != null)
         }
         2 -> Area(Icons.Outlined.GraphicEq, "Voices", "Host tab → Voice") {
-            Item("Phone voice", "Free and works offline, but sounds robotic.")
-            Item("Google voices", "Natural voices, free up to a monthly limit the app keeps an eye on. Scan the PC's " +
-                                  "Google voices code to use them. If Google fails, the phone's voice takes over.")
-            Item("Per host", "Each host keeps their own voice, so you can tell them apart.")
+            Item("Phone voice", "Free and offline, but robotic. Google voices sound natural and are free up to a " +
+                                "monthly limit the app keeps an eye on; if Google fails, the phone's voice takes over.")
+            Section("${a.s.host.name.ifEmpty { "This host" }}'s voice") { VoiceControls(a) }
         }
         3 -> Area(Icons.Outlined.SwapHoriz, "Rotation and station", "Host tab") {
-            Item("Rotate hosts", "Hosts take turns, in the list's order, for as long as you choose. Handovers happen " +
-                                 "on air, with a goodbye and a hello.")
-            Item("Station name", "The host mentions it now and then, as often as you set. Leave it empty for no station.")
+            Item("Rotate hosts", "Hosts take turns, in the list's order. Handovers happen on air, with a goodbye and a hello.")
+            Section { RotationControls(a) }
+            Item("Station name", "The host mentions it now and then. Leave it empty for no station.")
+            Section { StationControls(a) }
         }
         4 -> Area(Icons.Outlined.Celebration, "Breaks", "Settings tab → Breaks") {
-            Item("How often", "A break every 1 to 10 songs. Songs you skip before 30 seconds don't count.")
-            Item("Pause", "The music stops, the host talks, the music goes on.")
-            Item("Talk over", "The music gets quieter and the host talks over the end of the song.")
-            Item("Jingle", "Like a real station: a jingle or the station ID, the host over a music bed, a sting. " +
-                           "Fade, the sounds and the bed's volume are all yours to set.")
-            Item("Voice volume", "How loud the host is next to the music.")
+            Item("Transitions", "Pause stops the music, Talk over lowers it under the host, Jingle sounds like a real " +
+                                "station. Songs you skip before 30 seconds don't count.")
+            Section { BreakControls(a) }
         }
         5 -> Area(Icons.Outlined.SmartToy, "Script writer", "Settings tab → Script writer") {
-            Item("Model", "Sonnet is the all-rounder, Haiku is cheaper and quicker, Opus writes best and costs most.")
-            Item("Effort", "Higher thinks longer before writing. Medium suits most.")
-            Item("Language", "English or Czech. Song and artist names stay as they are.")
+            Item("Model", "Sonnet is the all-rounder, Haiku is cheaper and quicker, Opus writes best and costs most. " +
+                          "Higher effort thinks longer before writing.")
+            Section { WriterControls(a) }
             Item("Facts only", "The host uses facts from Wikipedia and MusicBrainz, never made-up trivia, and the AI " +
                                "never sees what you listen to: song names are filled in on the phone.")
         }
@@ -117,7 +115,12 @@ fun Tour(done: () -> Unit) = Walkthrough(8, "Start listening", done) { page ->
         else -> Area(Icons.AutoMirrored.Outlined.Notes, "Help is in Settings", "Settings tab, at the bottom") {
             Item("Help", "This tour and the setup, any time.")
             Item("Get in touch", "Report a bug or suggest an idea on GitHub. Copy system info adds what a bug report needs.")
-            Item("Updates", "The app tells you when a new version is out and installs it with a tap.")
+            Section {
+                Settings.rev.intValue
+                Line("Check for updates when the app opens", "The app tells you when a new version is out") {
+                    androidx.compose.material3.Switch(a.s.checkUpdates, { a.s.checkUpdates = it })
+                }
+            }
         }
     }
 }
@@ -125,7 +128,8 @@ fun Tour(done: () -> Unit) = Walkthrough(8, "Start listening", done) { page ->
 @Composable
 private fun Area(icon: ImageVector, title: String, where: String, items: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
-           verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+           verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)

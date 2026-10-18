@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 
 /** A swipeable set of full-screen pages with Skip, dots and Next; the setup and the tour use it. */
 @Composable
-fun Walkthrough(pages: Int, finish: String, done: () -> Unit, page: @Composable (Int) -> Unit) {
+fun Walkthrough(pages: Int, finish: String, done: () -> Unit, swipe: Boolean = true, page: @Composable (Int) -> Unit) {
     val pager = rememberPagerState { pages }
     val scope = rememberCoroutineScope()
     BackHandler(pager.currentPage > 0) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
@@ -63,7 +63,8 @@ fun Walkthrough(pages: Int, finish: String, done: () -> Unit, page: @Composable 
                 Spacer(Modifier.weight(1f))
                 TextButton(done) { Text("Skip") }
             }
-            HorizontalPager(pager, Modifier.weight(1f)) { page(it) }
+            // no swiping where pages have sliders: a drag would turn the page
+            HorizontalPager(pager, Modifier.weight(1f), userScrollEnabled = swipe) { page(it) }
             Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(pages) { i ->
@@ -72,6 +73,8 @@ fun Walkthrough(pages: Int, finish: String, done: () -> Unit, page: @Composable 
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                if (pager.currentPage > 0) TextButton({ scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }) { Text("Back") }
+                Spacer(Modifier.width(8.dp))
                 val last = pager.currentPage == pages - 1
                 Button({ if (last) done() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
                        Modifier.height(48.dp)) { Text(if (last) finish else "Next") }

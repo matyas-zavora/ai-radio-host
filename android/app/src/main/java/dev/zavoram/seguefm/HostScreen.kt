@@ -44,92 +44,22 @@ fun HostScreen(a: MainActivity, pad: PaddingValues) {
     a.tick.intValue; Settings.rev.intValue
     val s = a.s
     val st = RadioService.running
-    var adding by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<String?>(null) }
     Page("Host", pad) {
         Section("Hosts", if (st == null) "Each host has their own name, personality and voice. Tap one to put them on the mic."
-                         else "On air: the host you pick says goodbye in the next break and hands over.") {
-            Column {
-                s.hosts.forEach { h ->
-                    val onMic = h.name == s.hostName
-                    val next = st?.handoverTo == h.name
-                    ListItem(
-                        headlineContent = { Text(h.name.ifEmpty { "Unnamed host" }) },
-                        supportingContent = { Text(when { onMic -> "On the mic"; next -> "Takes over after the next break"
-                                                          else -> voiceLabel(s, h) }) },
-                        leadingContent = { RadioButton(onMic || next, null) },
-                        trailingContent = { if (onMic) Icon(Icons.Outlined.Mic, null, tint = MaterialTheme.colorScheme.primary) },
-                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        modifier = Modifier.clickable {
-                            if (st != null) st.requestHandover(h.name) else s.hostName = h.name
-                            a.refresh()
-                        })
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ adding = true }) { Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("New host") }
-                if (s.hosts.size > 1 && st == null) TextButton({ deleting = s.hostName }) {
-                    Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Delete ${s.host.name.ifEmpty { "host" }}")
-                }
-            }
-        }
+                         else "On air: the host you pick says goodbye in the next break and hands over.") { HostsControls(a) }
         HostEditor(a, s.host, st != null)
-        Section("Voice", "${s.host.name.ifEmpty { "This host" }} in ${ScriptWriter.LANGUAGES[s.language]}") {
-            val current = s.host.voices[s.language].orEmpty()
-            fun pick(v: String) = s.saveHost(s.host.name, s.host.copy(voices = s.host.voices + (s.language to v)))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(current.isEmpty() || !s.hasGoogle, { pick("") }, { Text("Phone voice") })
-            }
-            if (!s.hasGoogle) Text("For Google's natural voices, scan the PC's second code (Send to phone → Google voices).",
-                                   style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else listOf("Male" to GoogleVoice.MALE, "Female" to GoogleVoice.FEMALE).forEach { (label, names) ->
-                Text(label, style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    names.forEach { n ->
-                        val v = GoogleVoice.voiceName(s.language, n)
-                        FilterChip(current == v, { pick(v) }, { Text(n) })
-                    }
-                }
-            }
-            if (st != null) Text("A new voice starts with the next host change or when you go on air again.",
-                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Section("Rotation", "Hosts take turns, in the order above") {
-            Line("Rotate hosts", if (s.hosts.size < 2) "Needs two hosts or more" else null) {
-                Switch(s.rotation, { s.rotation = it }, enabled = s.hosts.size >= 2)
-            }
-            if (s.rotation) {
-                Text("Each host's time on the mic: ${s.rotationMinutes} min", style = MaterialTheme.typography.bodyMedium)
-                Slider(s.rotationMinutes.toFloat(), { s.rotationMinutes = it.toInt() }, valueRange = 5f..180f, steps = 34)
-            }
-        }
-        Section("Station") {
-            var name by remember(s.stationName) { mutableStateOf(s.stationName) }
-            OutlinedTextField(name, { name = it; s.stationName = it.trim() }, Modifier.fillMaxWidth(),
-                              label = { Text("Station name (optional)") }, singleLine = true,
-                              supportingText = { Text("The host mentions it now and then") })
-            if (s.stationName.isNotBlank()) {
-                Text("Say the name every ${s.stationEvery.let { if (it == 1) "break" else "$it breaks" }}",
-                     style = MaterialTheme.typography.bodyMedium)
-                Slider(s.stationEvery.toFloat(), { s.stationEvery = it.toInt() }, valueRange = 1f..10f, steps = 8)
-            }
-        }
-    }
-    if (adding) NewHostDialog(a) { adding = false }
-    deleting?.let { name ->
-        AlertDialog({ deleting = null }, confirmButton = {
-            TextButton({ runCatching { s.deleteHost(name) }.onFailure { a.toast(it.message ?: "$it") }; deleting = null }) { Text("Delete") }
-        }, dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
-            title = { Text("Delete ${name.ifEmpty { "this host" }}?") }, text = { Text("Their name, personality and voices are deleted.") })
+        Section("Voice", "${s.host.name.ifEmpty { "This host" }} in ${ScriptWriter.LANGUAGES[s.language]}") { VoiceControls(a) }
+        Section("Rotation", "Hosts take turns, in the order above") { RotationControls(a) }
+        Section("Station") { StationControls(a) }
     }
 }
 
-private fun voiceLabel(s: Settings, h: Host) =
+fun voiceLabel(s: Settings, h: Host) =
     h.voices[s.language]?.takeIf { it.isNotEmpty() && s.hasGoogle }?.substringAfterLast('-') ?: "Phone voice"
 
 /** Name and personality of the host on the mic; saved with a button, so a half-typed name never renames. */
 @Composable
-private fun HostEditor(a: MainActivity, h: Host, onAir: Boolean) {
+fun HostEditor(a: MainActivity, h: Host, onAir: Boolean) {
     var name by remember(h.name) { mutableStateOf(h.name) }
     var personality by remember(h.name, h.personality) { mutableStateOf(h.personality) }
     Section("On the mic") {
@@ -149,7 +79,7 @@ private fun HostEditor(a: MainActivity, h: Host, onAir: Boolean) {
 }
 
 @Composable
-private fun NewHostDialog(a: MainActivity, close: () -> Unit) {
+fun NewHostDialog(a: MainActivity, close: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var personality by remember { mutableStateOf("") }
     AlertDialog(close, title = { Text("New host") }, text = {

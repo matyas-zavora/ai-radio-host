@@ -161,7 +161,7 @@ private fun App(a: MainActivity) {
     var tab by rememberSaveable { mutableStateOf(Tab.ON_AIR) }
     Settings.rev.intValue
     if (!a.s.tutorialDone) return Tutorial(a) { a.s.tutorialDone = true; tab = Tab.ON_AIR }
-    if (a.touring.value) return Tour { a.touring.value = false; a.s.tourOffered = true; tab = Tab.ON_AIR }
+    if (a.touring.value) return Tour(a) { a.touring.value = false; a.s.tourOffered = true; tab = Tab.ON_AIR }
     if (!a.s.tourOffered) return TourOffer({ a.touring.value = true }, { a.s.tourOffered = true })
     Scaffold(bottomBar = {
         NavigationBar {

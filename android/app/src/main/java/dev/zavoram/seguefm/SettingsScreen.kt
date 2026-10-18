@@ -56,50 +56,8 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
     Page("Settings", pad) {
         if (RadioService.running != null) Text("Changes take effect when you go on air again.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-        Section("Breaks") {
-            Text("A break every ${s.everyN.songs()}", style = MaterialTheme.typography.bodyLarge)
-            Slider(s.everyN.toFloat(), { s.everyN = it.toInt() }, valueRange = 1f..10f, steps = 8)
-            Text("Transition", style = MaterialTheme.typography.bodyLarge)
-            val modes = listOf("pause" to "Pause", "duck" to "Talk over", "jingle" to "Jingle")
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                modes.forEachIndexed { i, (key, label) ->
-                    SegmentedButton(s.transition == key, { s.transition = key }, SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
-                }
-            }
-            Text(when (s.transition) {
-                "duck" -> "The music gets quieter and the host talks over the end of the song."
-                "jingle" -> "A jingle, the host over a music bed, a sting: like a real station."
-                else -> "The music pauses while the host talks."
-            }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (s.transition == "jingle") {
-                Line("Fade", "The song fades out before the break and the next one in after") {
-                    Switch(s.jingleFade, { s.jingleFade = it })
-                }
-                val sounds = listOf("" to "Built-in", "station-id" to "Station ID", "none" to "None")
-                Choice("Before the host", sounds, s.jingleStart) { s.jingleStart = it }
-                Choice("After the host", sounds, s.jingleEnd) { s.jingleEnd = it }
-                if ("station-id" in listOf(s.jingleStart, s.jingleEnd) && Sounds.stationIds(a, s).isEmpty())
-                    Text("Station IDs ship for Segue FM; with another name the built-in sound plays.",
-                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Line("Music under the host") { Switch(s.bed != "none", { s.bed = if (it) "" else "none" }) }
-                if (s.bed != "none") {
-                    Text("Its volume: ${s.bedLevel} %", style = MaterialTheme.typography.bodyMedium)
-                    Slider(s.bedLevel.toFloat(), { s.bedLevel = it.toInt() }, valueRange = 4f..40f)
-                }
-            }
-            Text("With Spotify's Crossfade or Automix on, songs end early and the break comes at the start " +
-                 "of the next song. For breaks at the end of a song, turn both off in Spotify → Settings → Playback.",
-                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Voice volume: ${s.voiceVolume} %", style = MaterialTheme.typography.bodyLarge)
-            Slider(s.voiceVolume.toFloat(), { s.voiceVolume = it.toInt() }, valueRange = 20f..100f)
-        }
-        Section("Script writer", "The AI that writes what the host says") {
-            Choice("Model", listOf("claude-sonnet-5" to "Claude Sonnet 5", "claude-opus-5" to "Claude Opus 5",
-                                   "claude-haiku-4-5" to "Claude Haiku 4.5"), s.model) { s.model = it }
-            if (!s.model.startsWith("claude-haiku-4-5"))
-                Choice("Effort", listOf("low" to "Low", "medium" to "Medium", "high" to "High"), s.effort) { s.effort = it }
-            Choice("Language", ScriptWriter.LANGUAGES.toList(), s.language) { s.language = it }
-        }
+        Section("Breaks") { BreakControls(a) }
+        Section("Script writer", "The AI that writes what the host says") { WriterControls(a) }
         Section("Accounts", "Kept in this app's private storage") {
             Line("Import from PC", "Settings → Accounts → Send to phone on the PC, then scan") {
                 FilledTonalButton(a::importFromPc) { Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Scan") }
