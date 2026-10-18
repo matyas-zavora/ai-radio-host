@@ -13,7 +13,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Settings and the Claude key from the PC app (Settings → Accounts → Send to phone; see phone.py).
+ * Settings and the Claude key from the PC app (Settings → Accounts → Send to phone; see phone.py),
+ * and the Google voices key from its second code.
  * Everything is in the QR code itself: zlib-compressed JSON, AES-GCM with a key both apps have,
  * base64url. shortcut: the key is in the open-source code, so this only hides the data from a
  * casual scan; use a PIN-derived key if that ever matters.
@@ -44,22 +45,38 @@ object PcImport {
             doFinal(sealed, 12, sealed.size - 12)
         }
         val d = JSONObject(String(InflaterInputStream(zipped.inputStream()).readBytes()))
+        if (d.has("google_key")) {   // the second code: the Google voices key
+            s.googleEmail = d.getString("google_email")
+            s.googleKey = d.getString("google_key")
+            return "Imported from the PC: the Google voices key"
+        }
         fun str(k: String, set: (String) -> Unit) = d.optString(k).takeIf { it.isNotEmpty() }?.let(set)
         str("claude_key") { s.claudeKey = it }
         s.workspaceId = d.optString("workspace_id")
         str("model") { s.model = it }
         str("effort") { s.effort = it }
         str("language") { s.language = it }
+        d.optJSONArray("hosts")?.let { a ->
+            s.hosts = (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val v = o.optJSONObject("voices") ?: JSONObject()
+                Host(o.getString("name"), o.getString("personality"), v.keys().asSequence().associateWith { v.getString(it) })
+            }
+        } ?: run { s.hosts = listOf(Host(d.optString("host_name"), d.optString("personality", Settings.DEFAULT_PERSONALITY))) }
         s.hostName = d.optString("host_name")
-        str("personality") { s.personality = it }
         s.stationName = d.optString("station")
         if (d.has("station_every")) s.stationEvery = d.getInt("station_every")
         if (d.has("every_n")) s.everyN = d.getInt("every_n")
-        // shortcut: jingle breaks aren't on the phone yet, so they become a plain pause
-        str("transition") { s.transition = if (it == "duck") "duck" else "pause" }
-        return buildString {
-            append("Imported from the PC: Claude key")
-            append(", ${s.hostName.ifEmpty { "the host" }}, ${s.stationName.ifEmpty { "no station name" }}")
-        }
+        str("transition") { s.transition = if (it in listOf("pause", "duck", "jingle")) it else "pause" }
+        if (d.has("jingle_fade")) s.jingleFade = d.getBoolean("jingle_fade")
+        if (d.has("jingle_start")) s.jingleStart = d.getString("jingle_start")
+        if (d.has("jingle_end")) s.jingleEnd = d.getString("jingle_end")
+        if (d.has("bed")) s.bed = d.getString("bed")
+        if (d.has("bed_level")) s.bedLevel = d.getInt("bed_level")
+        if (d.has("rotation")) s.rotation = d.getBoolean("rotation")
+        if (d.has("rotation_minutes")) s.rotationMinutes = d.getInt("rotation_minutes")
+        val n = s.hosts.size
+        return "Imported from the PC: Claude key, $n host${if (n != 1) "s" else ""}, " +
+            s.stationName.ifEmpty { "no station name" } + if (s.hasGoogle) "" else ". Scan the Google voices code too for the natural voices."
     }
 }

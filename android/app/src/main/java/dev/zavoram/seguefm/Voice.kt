@@ -9,8 +9,15 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/** Something that turns a script into a sound file. */
+interface Speaker {
+    val name: String
+    fun synthesize(text: String, out: File): File
+    fun shutdown() {}
+}
+
 /** Android's own text-to-speech, rendered to a file so the break is ready before the song ends. */
-class Voice(ctx: Context, language: String) {
+class Voice(ctx: Context, language: String) : Speaker {
     private val ready = CountDownLatch(1)
     private var ok = false
     private val done = mutableMapOf<String, CountDownLatch>()
@@ -30,10 +37,10 @@ class Voice(ctx: Context, language: String) {
         }.start()
     }
 
-    val name = "android"
+    override val name = "phone voice"
 
     /** Blocks until the file is written (call from a worker thread). */
-    fun synthesize(text: String, out: File): File {
+    override fun synthesize(text: String, out: File): File {
         if (!ready.await(10, TimeUnit.SECONDS) || !ok) throw ScriptError("no text-to-speech engine on this phone")
         val id = out.name
         val latch = CountDownLatch(1)
@@ -45,7 +52,7 @@ class Voice(ctx: Context, language: String) {
         return out
     }
 
-    fun shutdown() = tts.shutdown()
+    override fun shutdown() = tts.shutdown()
 
     companion object {
         fun seconds(f: File): Double = MediaMetadataRetriever().run {

@@ -17,6 +17,7 @@ import java.util.Locale
 class RadioService : Service() {
     private var station: Station? = null
     private var thread: Thread? = null
+    private val updates = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -26,12 +27,21 @@ class RadioService : Service() {
             return START_NOT_STICKY
         }
         if (station == null) {
-            startForeground(1, notification("Waiting for the next break"),
+            startForeground(1, notification("Waiting for Spotify"),
                             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            Stats.init(this)
             val st = Station(this, Settings(this), ::log)
             station = st
             running = st
             thread = Thread({ st.run() }, "segue-loop").apply { start() }
+            updates.post(object : Runnable {   // the notification says who's on and what's next
+                override fun run() {
+                    if (station !== st) return
+                    getSystemService(NotificationManager::class.java)
+                        .notify(1, notification(st.status(), Settings(this@RadioService).host.name))
+                    updates.postDelayed(this, 5000)
+                }
+            })
         }
         return START_STICKY
     }
@@ -44,7 +54,7 @@ class RadioService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(text: String): Notification {
+    private fun notification(text: String, host: String = ""): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "On air", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
@@ -52,8 +62,8 @@ class RadioService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, RadioService::class.java).setAction(ACTION_STOP),
                                             PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Segue FM is on air")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (host.isEmpty()) "Segue FM is on air" else "Segue FM · $host on the mic")
             .setContentText(text)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Go off air", stop).build())

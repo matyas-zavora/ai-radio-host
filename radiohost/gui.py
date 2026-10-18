@@ -967,29 +967,49 @@ class Window(Adw.ApplicationWindow):
         dialog.present(self)
 
     def _send_to_phone(self) -> None:
-        """A QR code the Android app scans to get the settings and the Claude key (phone.py)."""
+        """QR codes the Android app scans: the settings and the Claude key, and the Google voices
+        key on a second page (it is big, so the first code stays easy to scan). See phone.py."""
         import io
 
         import segno
 
         from . import phone
-        png = io.BytesIO()
-        segno.make(phone.qr_text(phone.payload(load_config())), error="m").save(
-            png, kind="png", scale=8, border=4, dark="black", light="white")
-        picture = Gtk.Picture(paintable=Gdk.Texture.new_from_bytes(GLib.Bytes.new(png.getvalue())),
-                              width_request=300, height_request=300, can_shrink=True)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=12,
-                      margin_bottom=24, margin_start=24, margin_end=24)
-        box.append(picture)
-        box.append(Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=40,
-                             label="On your phone: Segue FM → Import from PC, then scan this code."))
-        box.append(Gtk.Label(css_classes=["dim-label"], wrap=True, justify=Gtk.Justification.CENTER,
-                             max_width_chars=40,
-                             label="It contains your Claude key and the host, station and break "
-                                   "settings. Don't photograph it or share your screen while it's open."))
-        view = Adw.ToolbarView(content=box)
-        view.add_top_bar(Adw.HeaderBar())
-        Adw.Dialog(title="Send to phone", content_width=420, child=view).present(self)
+
+        def code(data: dict) -> Gtk.Picture:
+            png = io.BytesIO()
+            # error "l": a screen shows the code cleanly, and fewer, bigger squares scan faster
+            segno.make(phone.qr_text(data), error="l").save(
+                png, kind="png", scale=8, border=4, dark="black", light="white")
+            return Gtk.Picture(paintable=Gdk.Texture.new_from_bytes(GLib.Bytes.new(png.getvalue())),
+                               width_request=440, height_request=440, can_shrink=True)
+
+        def page(data: dict, what: str) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=12,
+                          margin_bottom=24, margin_start=24, margin_end=24)
+            box.append(code(data))
+            box.append(Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=44,
+                                 label="On your phone: Segue FM → Settings → Import from PC, "
+                                       "then scan this code."))
+            box.append(Gtk.Label(css_classes=["dim-label"], wrap=True, max_width_chars=44,
+                                 justify=Gtk.Justification.CENTER,
+                                 label=f"It contains {what}. Don't photograph it or share your "
+                                       "screen while it's open."))
+            return box
+
+        stack = Adw.ViewStack()
+        stack.add_titled(page(phone.payload(load_config()),
+                              "your Claude key and the host, station and break settings"),
+                         "main", "Settings")
+        google = phone.google_payload()
+        if google:
+            stack.add_titled(page(google, "your Google Cloud key for the natural voices"),
+                             "google", "Google voices")
+        view = Adw.ToolbarView(content=stack)
+        header = Adw.HeaderBar()
+        if google:
+            header.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        view.add_top_bar(header)
+        Adw.Dialog(title="Send to phone", content_width=500, child=view).present(self)
 
     def _refresh_accounts(self) -> None:
         try:

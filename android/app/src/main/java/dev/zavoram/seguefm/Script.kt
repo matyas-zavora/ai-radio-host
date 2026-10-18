@@ -28,7 +28,7 @@ class ScriptWriter(private val s: Settings) {
     val system = buildString {
         append(SYSTEM_TEMPLATE
             .replace("{personality}", s.personality)
-            .replace("{name_line}", if (s.hostName.isNotBlank()) " Your on-air name is ${s.hostName}. " +
+            .replace("{name_line}", if (s.host.name.isNotBlank()) " Your on-air name is ${s.host.name}. " +
                 "Mention it now and then, about every third break, never in every one." else "")
             .replace("{language}", LANGUAGES[lang] ?: "English")
             .replace("{min_words}", (s.minSeconds * rate).toInt().toString())
@@ -51,13 +51,14 @@ class ScriptWriter(private val s: Settings) {
     var usage: Usage? = null
         private set
 
-    fun write(next: Track, facts: List<String>, previous: Track?, station: Boolean, clock: Boolean): String {
-        val user = buildPrompt(facts, previous != null, LocalDateTime.now(), station, clock)
+    fun write(next: Track, facts: List<String>, previous: Track?, station: Boolean, clock: Boolean,
+              kind: String = "", otherHost: String = ""): String {
+        val user = buildPrompt(facts, previous != null, LocalDateTime.now(), station, clock, kind, otherHost)
         var text = claude(user).trim('"', '“', '”', '„').trim()
         if (text.isEmpty()) throw ScriptError("Claude returned no text")
         text = fill(text, next, previous)
         val words = text.split(Regex("\\s+")).size
-        if (words > maxWords * 1.4) throw ScriptError("script too long ($words words, max $maxWords)")
+        if (words > (maxWords + if (kind.isEmpty()) 0 else 10) * 1.4) throw ScriptError("script too long ($words words, max $maxWords)")
         return text
     }
 
@@ -120,7 +121,7 @@ class ScriptWriter(private val s: Settings) {
         private val WORD = Regex("\\p{L}+")
 
         fun buildPrompt(facts: List<String>, hasPrevious: Boolean, now: LocalDateTime,
-                        station: Boolean, clock: Boolean): String {
+                        station: Boolean, clock: Boolean, kind: String = "", otherHost: String = ""): String {
             val h = now.hour
             val part = when { h < 5 -> "night"; h < 12 -> "morning"; h < 17 -> "afternoon"; h < 22 -> "evening"; else -> "night" }
             val parts = mutableListOf(
@@ -135,6 +136,14 @@ class ScriptWriter(private val s: Settings) {
                 "by {prev_artist}. Say nothing else about it."
             parts += "FACTS ABOUT THE NEXT SONG (from Wikipedia and MusicBrainz)\n" +
                 if (facts.isEmpty()) "(none)" else facts.joinToString("\n") { "- $it" }
+            if (kind == "farewell") parts += "YOUR LAST BREAK\nYour shift is over: this is your last break. " +
+                "Introduce the next song as usual and say goodbye to the listener and hand over to " +
+                "${otherHost.ifEmpty { "the next host" }}, who takes over the mic after this song. " +
+                "You may go up to 10 words over the usual length."
+            else if (kind == "arrival") parts += "YOUR FIRST BREAK\nYou just came into the studio and take " +
+                "over the mic from ${otherHost.ifEmpty { "the previous host" }}. Greet the listener, introduce " +
+                "yourself (by your on-air name, if you have one), and introduce the next song. " +
+                "You may go up to 10 words over the usual length."
             if (station) parts += "STATION\nWork the station's name in naturally in this break " +
                 "(\"You're listening to ...\")."
             parts += "Write the talk break now."

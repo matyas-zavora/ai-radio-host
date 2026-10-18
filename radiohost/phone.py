@@ -12,27 +12,53 @@ import base64
 import json
 import os
 import zlib
+from pathlib import Path
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .config import Config
+from .config import Config, voice_engine
 
 KEY = bytes.fromhex("864ac473f983065e3818991cdeeb503a47b6e235c37a22ab76c3ea577b81f566")   # the same in PcImport.kt
 
 
 def payload(cfg: Config) -> dict:
     """What the phone needs: the key, and the settings it has an equivalent for.
-    shortcut: no Google key (it would make the code too dense); add it with Google voices on the phone."""
+    Voices: Google ones carry over; a Piper voice becomes "" (the phone's own voice)."""
+    h, b = cfg.host, cfg.brk
+    voices = {lang: {name: v for name, v in by_host.items() if voice_engine(v) == "google"}
+              for lang, by_host in h.voices.items()}
     return {
-        "v": 1,
+        "v": 2,
         "claude_key": os.environ.get("ANTHROPIC_API_KEY", ""),
         "workspace_id": os.environ.get("ANTHROPIC_WORKSPACE_ID", ""),
         "model": cfg.llm.model, "effort": cfg.llm.effort,
-        "language": cfg.host.language, "host_name": cfg.host.name,
-        "personality": cfg.host.personality,
+        "language": h.language, "host_name": h.name, "personality": h.personality,
+        "hosts": [{"name": n, "personality": p,
+                   "voices": {lang: by[n] for lang, by in voices.items() if by.get(n)}}
+                  for n, p in (h.profiles or {h.name: h.personality}).items()],
         "station": cfg.station.name, "station_every": cfg.station.every,
-        "every_n": cfg.brk.every_n_tracks, "transition": cfg.brk.transition,
+        "rotation": cfg.rotation.enabled, "rotation_minutes": cfg.rotation.minutes,
+        "every_n": b.every_n_tracks, "transition": b.transition, "jingle_fade": b.jingle_fade,
+        # a sound file of your own stays on the PC: the phone plays its built-in sounds instead
+        "jingle_start": b.jingle_start if b.jingle_start in ("", "none", "station-id") else "",
+        "jingle_end": b.jingle_end if b.jingle_end in ("", "none", "station-id") else "",
+        "bed": "none" if b.bed == "none" else "", "bed_level": b.bed_level,
     }
+
+
+def google_payload() -> dict | None:
+    """The Google voices key, for a second code: it is big (an RSA key), so the first code stays
+    easy to scan. Only what signing in needs: the account's address and its key, as DER."""
+    path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "")
+    try:
+        sa = json.loads(Path(path).expanduser().read_text())
+        key = serialization.load_pem_private_key(sa["private_key"].encode(), None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    der = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption())
+    return {"v": 2, "google_email": sa["client_email"], "google_key": base64.b64encode(der).decode()}
 
 
 def qr_text(data: dict) -> str:

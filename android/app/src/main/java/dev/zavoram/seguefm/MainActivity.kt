@@ -1,130 +1,179 @@
 package dev.zavoram.seguefm
 
 import android.Manifest
-import android.app.Activity
-import android.content.Intent
+import android.media.MediaPlayer
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings as AndroidSettings
-import android.text.InputType
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.TextView
-import android.widget.AdapterView
-import android.view.View
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Notes
+import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import java.io.File
 
-/** A plain test screen until the real UI (Material 3) arrives: the key, a few settings, on/off. */
-class MainActivity : Activity() {
-    private val ui = Handler(Looper.getMainLooper())
-    private lateinit var s: Settings
-    private lateinit var status: TextView
-    private lateinit var logView: TextView
-    private lateinit var toggle: Button
+/** The app: five tabs like the PC app's (On Air, Host, Settings, Stats, Log), in Material 3. */
+class MainActivity : ComponentActivity() {
+    lateinit var s: Settings
+    private var replay: MediaPlayer? = null
+    /** Bumped twice a second while the app is open: the live parts of the screens read it. */
+    val tick = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         s = Settings(this)
+        Stats.init(this)
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
-        fun label(t: String) = box.addView(TextView(this).apply { text = t; setPadding(0, 24, 0, 0) })
-        fun field(t: String, value: String, secret: Boolean = false, save: (String) -> Unit) {
-            label(t)
-            box.addView(EditText(this).apply {
-                setText(value)
-                if (secret) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setOnFocusChangeListener { _, has -> if (!has) save(text.toString().trim()) }
-            })
+        setContent {
+            SegueTheme {
+                LaunchedEffect(Unit) { while (true) { delay(500); tick.intValue++ } }
+                App(this)
+            }
         }
-        fun choice(t: String, options: List<String>, value: String, save: (String) -> Unit) {
-            label(t)
-            box.addView(Spinner(this).apply {
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, options)
-                setSelection(options.indexOf(value).coerceAtLeast(0))
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(a: AdapterView<*>?, v: View?, i: Int, id: Long) = save(options[i])
-                    override fun onNothingSelected(a: AdapterView<*>?) {}
-                }
-            })
-        }
-
-        box.addView(TextView(this).apply { text = "Segue FM"; textSize = 26f })
-        status = TextView(this).apply { textSize = 16f; setPadding(0, 16, 0, 16) }
-        box.addView(status)
-        toggle = Button(this).apply { setOnClickListener { onToggle() } }
-        box.addView(toggle)
-        box.addView(Button(this).apply {
-            text = "Import from PC (QR code)"
-            setOnClickListener { importFromPc() }
-        })
-        box.addView(Button(this).apply {
-            text = "Allow notification access"
-            setOnClickListener { startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-        })
-        field("Claude API key", s.claudeKey, secret = true) { s.claudeKey = it }
-        field("Workspace ID (only if the key needs one)", s.workspaceId) { s.workspaceId = it }
-        choice("Script writer", listOf("claude-sonnet-5", "claude-haiku-4-5", "claude-opus-5"), s.model) { s.model = it }
-        choice("Language", listOf("en", "cs"), s.language) { s.language = it }
-        choice("Transition", listOf("pause", "duck"), s.transition) { s.transition = it }
-        field("Break every N songs", s.everyN.toString()) { v -> v.toIntOrNull()?.let { s.everyN = it.coerceIn(1, 20) } }
-        field("Host name", s.hostName) { s.hostName = it }
-        field("Personality", s.personality) { s.personality = it.ifBlank { Settings.DEFAULT_PERSONALITY } }
-        field("Station name", s.stationName) { s.stationName = it }
-        logView = TextView(this).apply { textSize = 12f; setPadding(0, 30, 0, 0); setTextIsSelectable(true) }
-        box.addView(logView)
-        setContentView(ScrollView(this).apply { addView(box) })
-
-        RadioService.onLog = { ui.post { showLog() } }
-        ui.post(object : Runnable {
-            override fun run() { refresh(); ui.postDelayed(this, 1000) }
-        })
     }
 
     override fun onDestroy() {
-        RadioService.onLog = null
+        replay?.release()
         super.onDestroy()
     }
 
-    private fun onToggle() {
-        currentFocus?.clearFocus()   // saves the field being edited
-        if (RadioService.running != null) RadioService.stop(this) else RadioService.start(this)
-        ui.postDelayed({ refresh() }, 300)
-    }
+    fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
-    private fun importFromPc() {
-        PcImport.scan(this, { qr ->
-            val msg = try { PcImport.apply(qr, s) } catch (e: Exception) { e.message ?: e.toString() }
-            android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
-            RadioService.log(msg)
-            recreate()   // show the imported values
-        }, { msg -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show() })
-    }
+    fun importFromPc() = PcImport.scan(this, { qr ->
+        val msg = try { PcImport.apply(qr, s) } catch (e: Exception) { e.message ?: e.toString() }
+        toast(msg)
+        RadioService.log(msg)
+    }, ::toast)
 
-    private fun refresh() {
-        val st = RadioService.running
-        toggle.text = if (st == null) "Go on air" else "Go off air"
-        toggle.isEnabled = s.claudeKey.isNotBlank() && Spotify(this).hasAccess()
-        val ps = st?.lastState ?: Spotify(this).state()
-        status.text = buildString {
-            if (!Spotify(this@MainActivity).hasAccess()) append("Needs notification access (button below).\n")
-            if (s.claudeKey.isBlank()) append("Needs a Claude API key.\n")
-            if (ps == null) append("Spotify isn't playing.")
-            else append("${if (ps.playing) "▶" else "⏸"} ${ps.track}\n${fmt(ps.positionMs)} / ${fmt(ps.durationMs)}" +
-                        "\nNext: ${ps.next ?: "?"}")
-            if (st != null) {
-                append("\n\n")
-                append(st.talking?.let { "🔴 ON AIR: introducing $it" }
-                    ?: "${st.counter} / ${s.everyN} songs toward the next break")
+    /** Play a past break again (the last ten are kept). */
+    fun replay(f: File) {
+        replay?.release()
+        replay = null
+        if (!f.exists()) return toast("That break's sound was cleaned up; only the last ten are kept")
+        replay = MediaPlayer().apply { setDataSource(f.path); prepare(); start() }
+    }
+}
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    ON_AIR("On Air", Icons.Outlined.Radio), HOST("Host", Icons.Outlined.Mic),
+    SETTINGS("Settings", Icons.Outlined.Tune), STATS("Stats", Icons.Outlined.BarChart),
+    LOG("Log", Icons.Outlined.Notes),
+}
+
+@Composable
+private fun App(a: MainActivity) {
+    var tab by rememberSaveable { mutableStateOf(Tab.ON_AIR) }
+    Scaffold(bottomBar = {
+        NavigationBar {
+            Tab.entries.forEach { t ->
+                NavigationBarItem(selected = tab == t, onClick = { tab = t },
+                                  icon = { Icon(t.icon, null) }, label = { Text(t.label) })
             }
         }
-        showLog()
+    }) { pad ->
+        when (tab) {
+            Tab.ON_AIR -> OnAirScreen(a, pad)
+            Tab.HOST -> HostScreen(a, pad)
+            Tab.SETTINGS -> SettingsScreen(a, pad)
+            Tab.STATS -> StatsScreen(a, pad)
+            Tab.LOG -> LogScreen(a, pad)
+        }
     }
+}
 
-    private fun showLog() {
-        logView.text = synchronized(RadioService.logLines) { RadioService.logLines.take(80).joinToString("\n") }
+/** Material You: the phone's wallpaper colours; the station's red where that isn't available. */
+@Composable
+fun SegueTheme(content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    val ctx = LocalContext.current
+    val scheme = when {
+        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        dark -> darkColorScheme(primary = Color(0xFFFFB4A8), primaryContainer = Color(0xFF930A00))
+        else -> lightColorScheme(primary = Color(0xFFB71C10), primaryContainer = Color(0xFFFFDAD4))
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+/** The ON AIR sign's red: the same in every theme, like a real studio light. */
+val OnAirRed = Color(0xFFD8150C)
+
+/** A scrolling page with a big title, the content in cards below. */
+@Composable
+fun Page(title: String, pad: PaddingValues, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+        content()
+    }
+}
+
+/** A card with an optional heading, like a PC app preferences group. */
+@Composable
+fun Section(title: String? = null, sub: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (title != null) Column {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            content()
+        }
+    }
+}
+
+/** A title on the left, a value or control on the right. */
+@Composable
+fun Line(title: String, sub: String? = null, end: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        end()
     }
 }
