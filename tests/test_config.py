@@ -108,3 +108,16 @@ def test_save_through_a_symlink_keeps_it(tmp_path):
     link.symlink_to(real)
     save_config(Config(), link)
     assert link.is_symlink() and "[station]" in real.read_text()
+
+
+def test_set_env_writes_through_a_symlink(tmp_path, monkeypatch):
+    from radiohost import config
+    real = tmp_path / "real.env"
+    real.write_text("A=1\n")
+    link = tmp_path / "link" / ".env"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    monkeypatch.setattr(config, "env_file", lambda: link)
+    monkeypatch.delenv("A", raising=False)
+    config.set_env({"A": "2"})
+    assert link.is_symlink() and real.read_text() == "A=2\n"

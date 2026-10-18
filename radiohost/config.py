@@ -311,7 +311,7 @@ def env_file() -> Path:
 def set_env(values: dict[str, str]) -> Path:
     """Write KEY=VALUE pairs into .env (replacing or uncommenting existing lines), mode 600,
     and apply them to this process."""
-    path = env_file()
+    path = env_file().resolve()   # write through a symlink instead of replacing it
     lines = path.read_text().splitlines() if path.exists() else []
     for key, value in values.items():
         new = f"{key}={value}"
