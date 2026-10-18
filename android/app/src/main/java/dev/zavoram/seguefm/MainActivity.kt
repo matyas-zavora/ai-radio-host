@@ -35,7 +35,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 80, 40, 40) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
         status = TextView(this).apply { textSize = 16f }
         log = TextView(this).apply { textSize = 13f; setPadding(0, 30, 0, 0) }
         fun button(text: String, action: () -> Unit) =
@@ -104,6 +104,11 @@ class MainActivity : Activity() {
             append(m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "?")
             append("\n").append(m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "?")
             append("\n${fmt(pos)} / ${fmt(dur)}")
+            val q = c.queue.orEmpty()
+            val i = q.indexOfFirst { it.queueId == st?.activeQueueItemId }
+            val next = q.getOrNull(i + 1)?.description
+            append("\n\nNext (from Spotify's queue): ${next?.title ?: "?"} – ${next?.subtitle ?: ""}")
+            append("\n(queue ${q.size} items, playing #${i + 1})")
         }
     }
 
