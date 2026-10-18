@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// One version for the PC and the phone app: pyproject.toml's. versionCode 0.9.1 -> 901 (always growing).
+val appVersion = Regex("""(?m)^version\s*=\s*"([^"]+)"""")
+    .find(rootProject.file("../pyproject.toml").readText())!!.groupValues[1]
+val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
+
 android {
     namespace = "dev.zavoram.seguefm"
     compileSdk = 36
@@ -11,8 +16,28 @@ android {
         applicationId = "dev.zavoram.SegueFM"
         minSdk = 30          // Android 11: wireless debugging, the media session APIs we use
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1-dev"
+        versionCode = appVersionCode
+        versionName = appVersion
+    }
+
+    // The release key lives outside the repo (see build-release.sh); updates only install over an
+    // app signed with the same key, so it must never change.
+    signingConfigs {
+        create("release") {
+            System.getenv("SEGUE_KEYSTORE")?.let { storeFile = file(it) }
+            storePassword = System.getenv("SEGUE_KEYSTORE_PASSWORD")
+            keyAlias = "segue"
+            keyPassword = System.getenv("SEGUE_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     buildFeatures { compose = true }

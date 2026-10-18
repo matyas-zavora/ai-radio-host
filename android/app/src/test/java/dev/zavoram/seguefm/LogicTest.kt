@@ -57,3 +57,13 @@ class KeyTest {
         assertTrue(ok)
     }
 }
+
+class UpdatesTest {
+    @Test fun versions() {
+        assertTrue(Updates.isNewer("v0.9.0", "0.4.0"))
+        assertTrue(Updates.isNewer("v1.0", "0.9.9"))
+        assertTrue(!Updates.isNewer("v0.4.0", "0.4.0"))
+        assertTrue(!Updates.isNewer("v0.4.0", "0.10.0"))
+        assertTrue(!Updates.isNewer("nightly", "0.4.0"))
+    }
+}

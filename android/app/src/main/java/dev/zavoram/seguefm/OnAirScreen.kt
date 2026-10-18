@@ -72,6 +72,14 @@ fun OnAirScreen(a: MainActivity, pad: PaddingValues) {
                 }
             }
         }
+        a.update.value?.let { r ->
+            Section("Segue FM ${r.version} is out", "You have ${a.version}") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(a::installUpdate, enabled = !a.updating.value) { Text(if (a.updating.value) "Downloading…" else "Install") }
+                    OutlinedButton({ a.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(r.page))) }) { Text("What's new") }
+                }
+            }
+        }
         OnAirSign(a, st)
         Section("Now playing") {
             if (ps == null) Text(if (access) "Start some music in Spotify" else "—",

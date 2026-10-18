@@ -69,6 +69,9 @@ class MainActivity : ComponentActivity() {
     /** Read off the UI thread (Spotify's queue is a big binder call): access and, off air, what plays. */
     @Volatile var access = false
     @Volatile var offAirState: PlayerState? = null
+    /** A newer release with a phone app, found when the app opened; "downloading" while it loads. */
+    val update = mutableStateOf<Release?>(null)
+    val updating = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
         s = Settings(this)
         Stats.init(this)
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+        if (s.checkUpdates) checkForUpdate()
         setContent {
             SegueTheme {
                 LaunchedEffect(Unit) {
@@ -97,6 +101,30 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         replay?.release()
         super.onDestroy()
+    }
+
+    val version: String get() = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+
+    fun checkForUpdate(tell: Boolean = false) = Thread {
+        val r = runCatching { Updates.check(version) }
+        runOnUiThread {
+            update.value = r.getOrNull()
+            if (tell) toast(r.exceptionOrNull()?.let { "Couldn't reach GitHub: ${it.message}" }
+                            ?: r.getOrNull()?.let { "Segue FM ${it.version} is out" } ?: "Segue FM is up to date")
+        }
+    }.start()
+
+    fun installUpdate() {
+        val r = update.value ?: return
+        updating.value = true
+        Thread {
+            val f = runCatching { Updates.download(this, r) }
+            runOnUiThread {
+                updating.value = false
+                f.onSuccess { if (!Updates.install(this, it)) toast("Allow installs from Segue FM, then tap Install again") }
+                 .onFailure { toast("Update failed: ${it.message}") }
+            }
+        }.start()
     }
 
     /** Redraw now, not at the next tick (after a button press). */

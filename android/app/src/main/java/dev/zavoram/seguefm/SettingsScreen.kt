@@ -120,8 +120,12 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
             }
         }
         Section("About") {
-            Line("Segue FM ${a.packageManager.getPackageInfo(a.packageName, 0).versionName}", "Your music, with a radio host between the songs")
+            Line("Segue FM ${a.version}", "Your music, with a radio host between the songs")
+            Line("Check for updates when the app opens", "Asks GitHub for the latest release") {
+                Switch(s.checkUpdates, { s.checkUpdates = it })
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ a.checkForUpdate(tell = true) }) { Text("Check now") }
                 OutlinedButton({ a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO))) }) { Text("GitHub") }
                 OutlinedButton({ a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$REPO/issues"))) }) { Text("Report a problem") }
             }
