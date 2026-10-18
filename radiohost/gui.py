@@ -416,6 +416,9 @@ class Window(Adw.ApplicationWindow):
         elif host.force_break:
             self.break_btn.set_sensitive(False)
             self.break_btn.set_label("Break requested")
+        elif host.break_due:
+            self.break_btn.set_sensitive(False)
+            self.break_btn.set_label("Break after this song")
         else:
             self.break_btn.set_sensitive(host.talking is None)
             self.break_btn.set_label("Break after this song")

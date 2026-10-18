@@ -112,6 +112,12 @@ class RadioHost:
         self.force_break = True
         log.info("Break requested for the end of this song")
 
+    @property
+    def break_due(self) -> bool:
+        """A break comes after this song anyway (the counter got there, and it wasn't skipped)."""
+        p = self.plan
+        return self.counter + 1 >= self.cfg.brk.every_n_tracks and not (p and p.cancelled)
+
     def break_eta(self) -> tuple[str, object] | None:
         """For the GUI: ("songs", n) songs to go after this one, ("ms", ms) until the host
         starts talking, ("skipped", reason), or None when unknown."""

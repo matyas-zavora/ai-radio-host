@@ -252,6 +252,15 @@ def test_break_now_ignores_counter(host):
     assert host.force_break is False
 
 
+
+def test_break_due_only_when_the_counter_gets_there(host):
+    assert not host.break_due          # counter 0 of 2: the button can ask for one
+    host.counter = 1
+    assert host.break_due              # it comes anyway: nothing to ask for
+    host.cfg.brk.every_n_tracks = 1
+    host.counter = 0
+    assert host.break_due
+
 def test_break_now_too_late_carries_over(host):
     play_through(host, end=56_000)     # 4s left: too late to prepare
     host.request_break()
