@@ -48,17 +48,20 @@ def payload(cfg: Config) -> dict:
 
 
 def google_payload() -> dict | None:
-    """The Google voices key, for a second code: it is big (an RSA key), so the first code stays
-    easy to scan. Only what signing in needs: the account's address and its key, as DER."""
+    """The Google voices key, for a second code. Only what signing in needs: the account's address
+    and the key's two primes (256 bytes; the phone rebuilds the rest), so the code stays scannable."""
     path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "")
     try:
         sa = json.loads(Path(path).expanduser().read_text())
         key = serialization.load_pem_private_key(sa["private_key"].encode(), None)
-    except (OSError, ValueError, KeyError, TypeError):
+        nums = key.private_numbers()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    der = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
-                            serialization.NoEncryption())
-    return {"v": 2, "google_email": sa["client_email"], "google_key": base64.b64encode(der).decode()}
+    size = (key.key_size + 15) // 16   # bytes per prime
+    if nums.public_numbers.e != 65537:   # the phone assumes the usual exponent
+        return None
+    pq = nums.p.to_bytes(size, "big") + nums.q.to_bytes(size, "big")
+    return {"v": 2, "google_email": sa["client_email"], "google_pq": base64.b64encode(pq).decode()}
 
 
 def qr_text(data: dict) -> str:

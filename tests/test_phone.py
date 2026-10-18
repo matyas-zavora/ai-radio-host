@@ -1,5 +1,6 @@
 """Sending settings to the phone: all in the QR code, small enough to scan off a screen."""
 
+import base64
 import json
 
 import segno
@@ -36,7 +37,10 @@ def test_google_key_goes_in_its_own_code(tmp_path, monkeypatch):
                                                   "private_key": pem}))
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "sa.json"))
     text = phone.qr_text(phone.google_payload())
-    assert phone.read_qr(text)["google_email"].startswith("tts@")
-    assert "PRIVATE" not in text and segno.make(text, error="l").version <= 32
+    data = phone.read_qr(text)
+    pq = base64.b64decode(data["google_pq"])
+    p, q = int.from_bytes(pq[:128], "big"), int.from_bytes(pq[128:], "big")
+    assert data["google_email"].startswith("tts@") and p * q == key.private_numbers().public_numbers.n
+    assert "PRIVATE" not in text and segno.make(text, micro=False).version <= 18   # scannable off a screen
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "missing.json"))
     assert phone.google_payload() is None

@@ -7,6 +7,9 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import org.json.JSONObject
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.spec.RSAPrivateCrtKeySpec
 import java.util.zip.InflaterInputStream
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -33,6 +36,17 @@ object PcImport {
             .addOnFailureListener { failed("Scanner unavailable: ${it.message}") }
     }
 
+    /** The whole RSA key (PKCS#8) from its two primes, which is all the code carries (phone.py). */
+    fun rsaKey(pq: ByteArray): ByteArray {
+        val half = pq.size / 2
+        val p = BigInteger(1, pq.copyOfRange(0, half))
+        val q = BigInteger(1, pq.copyOfRange(half, pq.size))
+        val e = BigInteger.valueOf(65537)
+        val d = e.modInverse((p - BigInteger.ONE) * (q - BigInteger.ONE))
+        val spec = RSAPrivateCrtKeySpec(p * q, e, d, p, q, d.mod(p - BigInteger.ONE), d.mod(q - BigInteger.ONE), q.modInverse(p))
+        return KeyFactory.getInstance("RSA").generatePrivate(spec).encoded
+    }
+
     /** Unpack and save; returns what was imported, for a message. */
     fun apply(qr: String, s: Settings): String {
         val uri = Uri.parse(qr)
@@ -45,9 +59,9 @@ object PcImport {
             doFinal(sealed, 12, sealed.size - 12)
         }
         val d = JSONObject(String(InflaterInputStream(zipped.inputStream()).readBytes()))
-        if (d.has("google_key")) {   // the second code: the Google voices key
+        if (d.has("google_pq")) {   // the second code: the Google voices key
+            s.googleKey = Base64.encodeToString(rsaKey(Base64.decode(d.getString("google_pq"), Base64.DEFAULT)), Base64.NO_WRAP)
             s.googleEmail = d.getString("google_email")
-            s.googleKey = d.getString("google_key")
             return "Imported from the PC: the Google voices key"
         }
         fun str(k: String, set: (String) -> Unit) = d.optString(k).takeIf { it.isNotEmpty() }?.let(set)

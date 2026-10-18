@@ -977,8 +977,7 @@ class Window(Adw.ApplicationWindow):
 
         def code(data: dict) -> Gtk.Picture:
             png = io.BytesIO()
-            # error "l": a screen shows the code cleanly, and fewer, bigger squares scan faster
-            segno.make(phone.qr_text(data), error="l").save(
+            segno.make(phone.qr_text(data), micro=False).save(   # smallest code; error correction boosted to fill it
                 png, kind="png", scale=8, border=4, dark="black", light="white")
             return Gtk.Picture(paintable=Gdk.Texture.new_from_bytes(GLib.Bytes.new(png.getvalue())),
                                width_request=440, height_request=440, can_shrink=True)

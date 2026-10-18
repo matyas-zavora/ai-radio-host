@@ -44,3 +44,16 @@ class LogicTest {
         assertEquals(intArrayOf(1, 1).toList(), s.days.getValue(today).toList())
     }
 }
+
+class KeyTest {
+    @Test fun rsaKeyFromPrimesSigns() {
+        val kp = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val crt = kp.private as java.security.interfaces.RSAPrivateCrtKey
+        fun bytes(b: java.math.BigInteger) = b.toByteArray().let { if (it.size > 128) it.copyOfRange(it.size - 128, it.size) else ByteArray(128 - it.size) + it }
+        val der = PcImport.rsaKey(bytes(crt.primeP) + bytes(crt.primeQ))
+        val key = java.security.KeyFactory.getInstance("RSA").generatePrivate(java.security.spec.PKCS8EncodedKeySpec(der))
+        val sig = java.security.Signature.getInstance("SHA256withRSA").run { initSign(key); update("x".toByteArray()); sign() }
+        val ok = java.security.Signature.getInstance("SHA256withRSA").run { initVerify(kp.public); update("x".toByteArray()); verify(sig) }
+        assertTrue(ok)
+    }
+}
