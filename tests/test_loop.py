@@ -261,6 +261,17 @@ def test_break_due_only_when_the_counter_gets_there(host):
     host.counter = 0
     assert host.break_due
 
+
+def test_time_check_at_most_once_an_hour(host):
+    from datetime import datetime
+    at = lambda h, m: datetime(2026, 10, 18, h, m)
+    host.clock_hour = ""
+    assert host.mention_time("", at(9, 47))
+    assert not host.mention_time("", at(9, 48))
+    assert host.mention_time("arrival", at(9, 50))      # a new host greets
+    assert not host.mention_time("", at(9, 59))
+    assert host.mention_time("", at(10, 2))
+
 def test_break_now_too_late_carries_over(host):
     play_through(host, end=56_000)     # 4s left: too late to prepare
     host.request_break()

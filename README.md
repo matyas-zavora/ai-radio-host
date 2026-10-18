@@ -365,6 +365,8 @@ Give the station a name on the Host tab and the host says it ("You're listening
 to …") in the first break, then every N breaks (**Say the name every N breaks**,
 4 by default), and in every farewell and arrival. The app counts the breaks, not
 the AI. It starts as Segue FM; leave the name empty and no station is ever named.
+The time works the same way: the host greets with it or mentions it at most
+once an hour, and in every farewell and arrival.
 
 With two or more saved hosts, **Rotate hosts** makes them take turns like a real
 station: after **Every N minutes** on the mic, the next break is the host's

@@ -108,15 +108,19 @@ class ScriptWriter:
 
     @staticmethod
     def build_prompt(facts: Facts, has_previous: bool, now: datetime | None = None,
-                     kind: str = "", other_host: str = "", station: bool = False) -> str:
+                     kind: str = "", other_host: str = "", station: bool = False,
+                     clock: bool = True) -> str:
         """The user message. Contains no Spotify data: only facts, placeholders, the time and,
         for a farewell/arrival break, the other host's (user-typed) name."""
         now = now or datetime.now()
         part = ("night" if now.hour < 5 else "morning" if now.hour < 12 else
                 "afternoon" if now.hour < 17 else "evening" if now.hour < 22 else "night")
-        parts = [f"LOCAL TIME\n{now:%A %H:%M} ({part}). If you greet the listener or mention the "
-                 "time of day, match this, even if your personality describes another time of day: "
-                 "keep the personality's style, not its clock.",
+        parts = [f"LOCAL TIME\n{now:%A %H:%M} ({part}). " + (
+                 "You may greet the listener by the time of day or mention the time. Match this, "
+                 "even if your personality describes another time of day: keep the personality's "
+                 "style, not its clock." if clock else
+                 "Don't mention the time, the day or the time of day in this break, and don't "
+                 "greet the listener with it (no \"good morning\"): you did that recently."),
                  "NEXT SONG\nRefer to it as {song} by {artist}."]
         if has_previous:
             parts.append("SONG THAT JUST FINISHED\nYou may mention it in passing as {prev_song} "
@@ -152,9 +156,10 @@ class ScriptWriter:
         return text
 
     def write(self, next_track: Track, facts: Facts, previous: Track | None = None,
-              kind: str = "", other_host: str = "", station: bool = False) -> str:
+              kind: str = "", other_host: str = "", station: bool = False,
+              clock: bool = True) -> str:
         user = self.build_prompt(facts, previous is not None, kind=kind, other_host=other_host,
-                                 station=station)
+                                 station=station, clock=clock)
 
         text = self._claude(user) if self.llm.provider == "anthropic" else self._ollama(user)
         text = text.strip('"“”„').strip()

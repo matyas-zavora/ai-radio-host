@@ -42,6 +42,9 @@ def test_unknown_or_unfillable_placeholder_fails():
 def test_prompt_has_local_time():
     prompt = writer().build_prompt(Facts([]), has_previous=False, now=datetime(2026, 10, 16, 21, 4))
     assert "Friday 21:04 (evening)" in prompt
+    assert "You may greet" in prompt
+    quiet = writer().build_prompt(Facts([]), False, clock=False)
+    assert "Don't mention the time" in quiet and "You may greet" not in quiet
 
 
 def test_station_name_only_when_set():

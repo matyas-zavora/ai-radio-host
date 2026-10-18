@@ -8,6 +8,7 @@ import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .audio import ClipPlayer, pick_jingle, sound_seconds
@@ -76,6 +77,7 @@ class RadioHost:
         self.tts = tts
         self.dry_run = dry_run
         self.breaks_written = 0      # for how often the station name is said
+        self.clock_hour = ""         # the hour the host last mentioned the time in
         self.facts = FactFinder([cfg.host.language])
         self.writer = ScriptWriter(cfg.llm, cfg.host, cfg.brk, cfg.station.name)
         self.clip = None if dry_run else ClipPlayer(cfg.audio_command, cfg.audio_volume)
@@ -172,7 +174,8 @@ class RadioHost:
         for f in facts.items:
             log.debug("  fact: %s", f)
         script = self.writer.write(nxt, facts, previous, kind, other_host,
-                                   station=self.mention_station(kind))
+                                   station=self.mention_station(kind),
+                                   clock=self.mention_time(kind))
         log.info("Script for %s (%d words):\n    %s", nxt, len(script.split()), script)
         entry = {"time": time.strftime("%H:%M"), "track": nxt, "previous": previous,
                  "host": self.cfg.host.name, "kind": kind, "script": script,
@@ -222,6 +225,14 @@ class RadioHost:
         n = self.breaks_written
         self.breaks_written += 1
         return bool(kind) or n % max(1, self.cfg.station.every) == 0
+
+    def mention_time(self, kind: str, now: datetime | None = None) -> bool:
+        """At most once an hour (and in every farewell and arrival), like a real time check."""
+        hour = f"{now or datetime.now():%Y-%m-%d %H}"
+        if kind or hour != self.clock_hour:
+            self.clock_hour = hour
+            return True
+        return False
 
     # ---------- timing ----------
 
