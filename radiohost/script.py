@@ -208,9 +208,11 @@ class ScriptWriter:
 
         u = response.usage
         price = PRICES.get(self.llm.model)
-        cost = (f", ~${(u.input_tokens * price[0] + u.output_tokens * price[1]) / 1e6:.4f}"
-                if price else "")
-        log.info("LLM usage: %d in / %d out tokens%s", u.input_tokens, u.output_tokens, cost)
+        dollars = (u.input_tokens * price[0] + u.output_tokens * price[1]) / 1e6 if price else 0.0
+        self.usage = {"model": self.llm.model, "in": u.input_tokens, "out": u.output_tokens,
+                      "cost": round(dollars, 6)}
+        log.info("LLM usage: %d in / %d out tokens%s", u.input_tokens, u.output_tokens,
+                 f", ~${dollars:.4f}" if price else "")
         if response.stop_reason != "end_turn":
             raise ScriptError(f"LLM stopped with {response.stop_reason}")
         return " ".join(b.text for b in response.content if b.type == "text").strip()
@@ -232,6 +234,8 @@ class ScriptWriter:
         if r.status_code != 200:
             raise ScriptError(f"Ollama error {r.status_code}: {r.text[:200]}")
         data = r.json()
+        self.usage = {"model": f"ollama:{self.llm.ollama_model}", "in": data.get("prompt_eval_count", 0),
+                      "out": data.get("eval_count", 0), "cost": 0.0}
         log.info("LLM usage (Ollama %s): %s in / %s out tokens, %.1fs", self.llm.ollama_model,
                  data.get("prompt_eval_count", "?"), data.get("eval_count", "?"),
                  data.get("total_duration", 0) / 1e9)
