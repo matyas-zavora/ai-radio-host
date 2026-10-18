@@ -58,6 +58,10 @@ class MainActivity : Activity() {
         toggle = Button(this).apply { setOnClickListener { onToggle() } }
         box.addView(toggle)
         box.addView(Button(this).apply {
+            text = "Import from PC (QR code)"
+            setOnClickListener { importFromPc() }
+        })
+        box.addView(Button(this).apply {
             text = "Allow notification access"
             setOnClickListener { startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         })
@@ -89,6 +93,19 @@ class MainActivity : Activity() {
         currentFocus?.clearFocus()   // saves the field being edited
         if (RadioService.running != null) RadioService.stop(this) else RadioService.start(this)
         ui.postDelayed({ refresh() }, 300)
+    }
+
+    private fun importFromPc() {
+        PcImport.scan(this, { qr ->
+            Thread {
+                val msg = try { PcImport.apply(qr, s) } catch (e: Exception) { e.message ?: e.toString() }
+                ui.post {
+                    android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+                    RadioService.log(msg)
+                    recreate()   // show the imported values
+                }
+            }.start()
+        }, { msg -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show() })
     }
 
     private fun refresh() {

@@ -6,8 +6,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Cleartext HTTP: only the import from the PC uses it, and that data is AES-encrypted -->
     <application
         android:label="Segue FM"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <activity android:name=".MainActivity" android:exported="true"

@@ -22,4 +22,5 @@ android {
 
 dependencies {
     implementation("com.anthropic:anthropic-java:2.73.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
