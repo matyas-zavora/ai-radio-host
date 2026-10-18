@@ -1,6 +1,9 @@
 package dev.zavoram.seguefm
 
 import android.content.Intent
+import android.os.Build
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -119,21 +125,62 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
                 }) { Icon(Icons.Outlined.BatteryAlert, null, Modifier.size(18.dp)) }
             }
         }
-        Section("About") {
-            Line("Segue FM ${a.version}", "Your music, with a radio host between the songs")
+        Section("Updates") {
+            Line("Segue FM ${a.version}", "You pick the music. It does the talking.")
             Line("Check for updates when the app opens", "Asks GitHub for the latest release") {
                 Switch(s.checkUpdates, { s.checkUpdates = it })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ a.checkForUpdate(tell = true) }) { Text("Check now") }
-                OutlinedButton({ a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO))) }) { Text("GitHub") }
-                OutlinedButton({ a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$REPO/issues"))) }) { Text("Report a problem") }
+            OutlinedButton({ a.checkForUpdate(tell = true) }) { Text("Check now") }
+        }
+        Section("Get in touch", "Bug reports and ideas go through GitHub") {
+            CONTACT_LINKS.forEach { (title, sub, url) ->
+                Line(title, sub) {
+                    IconButton({ a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) {
+                        Icon(Icons.AutoMirrored.Outlined.OpenInNew, title)
+                    }
+                }
             }
+            Line("Copy system info", "App, Android and phone versions, to paste into a bug report") {
+                IconButton({
+                    a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("System info", systemInfo(a)))
+                    a.toast("Copied")
+                }) { Icon(Icons.Outlined.ContentCopy, "Copy") }
+            }
+        }
+        Section("Credits") {
+            CREDITS.forEach { (t, sub) -> Line(t, sub) }
+            Text("Free and open source (MIT license)", style = MaterialTheme.typography.bodySmall,
+                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 private const val REPO = "https://github.com/matyas-zavora/ai-radio-host"
+// the same as the PC app's Contact tab (gui.py)
+private val CONTACT_LINKS = listOf(
+    Triple("Project page", "Source code, documentation and news", REPO),
+    Triple("Report a bug", "Something doesn't work? Tell me on GitHub", "$REPO/issues/new?template=bug_report.yml"),
+    Triple("Suggest an idea", "Share it in Discussions, where others can upvote it", "$REPO/discussions/new?category=ideas"),
+    Triple("Releases", "Latest releases and what's new", "$REPO/releases"),
+)
+private val CREDITS = listOf(
+    "Made with" to "Vibecoded: designed by Matyáš Závora, code written by Claude (Claude Code)",
+    "Facts" to "Wikipedia and MusicBrainz",
+    "Voices" to "Google Cloud Text-to-Speech and the phone's own voice",
+    "Scripts" to "Claude by Anthropic",
+    "Music" to "Spotify. Not affiliated with or endorsed by Spotify",
+)
+
+/** No keys, no song names: what a bug report needs. */
+private fun systemInfo(a: MainActivity) = with(a.s) {
+    listOf("Segue FM ${a.version} (Android app)",
+           "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}",
+           "Transition: $transition, script writer: $model ($effort), language: $language",
+           "Voice: ${voice.ifEmpty { "phone voice" }}, Google voices: ${if (hasGoogle) "set up" else "not set up"}",
+           "Hosts: ${hosts.size}, rotation: ${if (rotation) "every $rotationMinutes min" else "off"}",
+           "Spotify: ${a.packageManager.runCatching { getPackageInfo(Spotify.PACKAGE, 0).versionName }.getOrNull() ?: "not installed"}",
+           "Notification access: ${if (a.access) "yes" else "no"}").joinToString("\n")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
