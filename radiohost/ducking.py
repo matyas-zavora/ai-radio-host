@@ -17,6 +17,7 @@ import sys
 import time
 
 from .config import STATE_DIR
+from .player import PlayerUnavailable, osascript as _osascript
 
 log = logging.getLogger(__name__)
 
@@ -38,8 +39,8 @@ def player_streams(binaries: tuple[str, ...] = PLAYER_BINARIES) -> dict[int, int
     """{sink-input index: volume %} for the music player's audio streams."""
     if MAC:
         try:
-            out = _osascript(MAC_VOLUME)
-        except OSError:
+            out = _osascript(MAC_VOLUME).strip()
+        except PlayerUnavailable:
             return {}
         return {0: int(out)} if out.isdigit() else {}
     if not shutil.which("pactl"):
@@ -60,16 +61,6 @@ def player_streams(binaries: tuple[str, ...] = PLAYER_BINARIES) -> dict[int, int
     return found
 
 
-def _osascript(script: str) -> str:
-    try:
-        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=3)
-    except subprocess.TimeoutExpired as e:
-        raise OSError("osascript timed out") from e
-    if r.returncode != 0:
-        raise OSError(r.stderr.strip() or "osascript failed")
-    return r.stdout.strip()
-
-
 def _mac_volume(percent: int) -> int:
     """Spotify on macOS stores one less than it's set to (set 16 → reads 15; 0 and 100 are exact),
     so without this every restore would leave the music 1 % quieter than before the break."""
@@ -83,7 +74,7 @@ def _set(index: int, percent: int) -> None:
             _osascript(f'tell application "Spotify" to set sound volume to {_mac_volume(percent)}')
             return
         _pactl("set-sink-input-volume", str(index), f"{max(0, percent)}%")
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except (OSError, subprocess.TimeoutExpired, PlayerUnavailable) as e:
         log.debug("could not set stream %s volume: %s", index, e)
 
 
@@ -103,6 +94,7 @@ class Ducker:
         return bool(player_streams(self.binaries))
 
     def duck(self, fade_ms: int) -> bool:
+        self.recover()   # a volume still owed from before: else we'd save the lowered one as original
         streams = player_streams(self.binaries)
         if not streams:
             return False
@@ -132,6 +124,9 @@ class Ducker:
     def restore(self, fade_ms: int) -> None:
         if not self.released:
             self._fade(self.original, fade_ms)
+            if not player_streams(self.binaries):   # nothing got it: the player remembers its low volume
+                log.info("Music stream gone; restoring its volume when it comes back")
+                return
         STATE_FILE.unlink(missing_ok=True)
 
     def _fade(self, target: int, fade_ms: int) -> None:
@@ -146,13 +141,26 @@ class Ducker:
             time.sleep(0.08)
 
     @staticmethod
-    def recover() -> None:
-        """After a crash mid-duck, put the music back to its original volume."""
+    def recover() -> bool:
+        """After a crash mid-duck, put the music back to its original volume.
+        False while that's still owed (the player isn't running): call again later."""
         try:
-            saved = json.loads(STATE_FILE.read_text())
-        except (OSError, ValueError):
-            return
-        for index in player_streams(tuple(saved.get("binaries", PLAYER_BINARIES))):
-            _set(index, int(saved.get("original", 100)))
+            text = STATE_FILE.read_text()   # no file (the usual case): returns before any process
+        except OSError:
+            return True
+        try:
+            saved = json.loads(text)
+            binaries = tuple(saved.get("binaries", PLAYER_BINARIES))
+            original = int(saved.get("original", 100))
+        except (ValueError, TypeError, AttributeError, KeyError):   # unreadable: retrying won't help
+            log.warning("Ignoring a malformed %s", STATE_FILE)
+            STATE_FILE.unlink(missing_ok=True)
+            return True
+        streams = player_streams(binaries)
+        if not streams:
+            return False   # keep the file: the player brings back its lowered volume when it starts
+        for index in streams:
+            _set(index, original)
         STATE_FILE.unlink(missing_ok=True)
-        log.info("Restored the music volume left lowered by an earlier crash")
+        log.info("Restored the music volume left lowered earlier")
+        return True

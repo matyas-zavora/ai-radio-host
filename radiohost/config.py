@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,9 +34,15 @@ class BreakConfig:
     min_seconds: int = 15          # target speech length
     max_seconds: int = 25
     transition: str = "pause"      # pause = stop the music | duck = talk over lowered music
+    #                                jingle = (fade out,) pause, jingle, talk, sting, play (, fade in)
+    jingle_fade: bool = True       # jingle mode: fade the song out before the break, the next one in after
     duck_level: int = 30           # music volume while the host talks, % of the original
     fade_down_ms: int = 1500
     fade_up_ms: int = 3000
+    jingle_start: str = ""         # "" = built-in, "none", or your own sound file or folder (random)
+    jingle_end: str = ""           # the same, after the host (built-in: a short sting)
+    bed: str = ""                  # jingle mode, music under the host: "" = built-in loops, "none"
+    bed_level: int = 14            # its volume, % of the voice's peak
 
 
 @dataclass
@@ -103,7 +110,9 @@ def _remember_host_voices(cfg: "Config") -> None:
 
 @dataclass
 class StationConfig:
-    name: str = ""                 # "" = the host never mentions a station
+    name: str = "Segue FM"         # "" = the host never mentions a station
+    every: int = 4                 # say the name every Nth break (and in every handover)
+    say_as: str = ""               # how the station IDs' voice should say it ("" = as written)
 
 
 @dataclass
@@ -245,7 +254,10 @@ def _toml_value(v) -> str:
         v = str(v).replace(str(Path.home()), "~", 1)
     if isinstance(v, list):
         return "[" + ", ".join(_toml_value(x) for x in v) + "]"
-    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # TOML basic strings can't hold raw newlines/control chars (multi-line personalities)
+    esc = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return '"' + "".join(esc.get(c) or (f"\\u{ord(c):04x}" if ord(c) < 32 or ord(c) == 127 else c)
+                         for c in str(v)) + '"'
 
 
 def save_config(cfg: Config, path: Path | None = None) -> Path:
@@ -279,7 +291,15 @@ def save_config(cfg: Config, path: Path | None = None) -> Path:
         lines += [f"{k if re.fullmatch(r'[A-Za-z0-9_-]+', k) else _toml_value(k)} = {_toml_value(v)}"
                   for k, v in values.items()]
         lines.append("")
-    path.write_text("\n".join(lines))
+    target = path.resolve()   # write through a symlink instead of replacing it
+    fd, tmp = tempfile.mkstemp(dir=target.parent, suffix=".tmp")   # own file per writer
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines))
+        os.replace(tmp, target)   # atomic: a crash mid-write never leaves a half config.toml
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     cfg.source = path
     return path
 

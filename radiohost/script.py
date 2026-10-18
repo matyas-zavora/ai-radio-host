@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 from datetime import datetime
 
 import anthropic
@@ -26,6 +27,8 @@ WORDS_PER_SECOND = {"en": 2.5, "cs": 2.2}
 # USD per million tokens (input, output), for the cost line in the log
 PRICES = {"claude-sonnet-5": (2.0, 10.0), "claude-haiku-4-5": (1.0, 5.0),
           "claude-opus-5": (5.0, 25.0)}
+# These models reject output_config.effort with a 400
+NO_EFFORT = ("claude-haiku-4-5", "claude-sonnet-4-5")
 
 SYSTEM_TEMPLATE = """\
 You are the voice of a personal radio show. Persona: {personality}.{name_line}
@@ -49,7 +52,7 @@ even if you are sure it is true.
 - If FACTS is empty, keep it a simple, warm introduction of the song and artist, \
 with no factual claims at all.
 - The listener is alone with their own playlist. Don't mention callers, \
-advertising,{station_rule} the weather, or the time of day.
+advertising{station_rule} or the weather.
 - Output only the words to be spoken: plain text, no quotes, no stage directions, \
 no emojis, no markdown, no lists.
 """
@@ -65,10 +68,23 @@ AND = {"en": "and", "cs": "a"}
 
 
 def _join_artists(artists: tuple[str, ...], lang: str) -> str:
-    names = list(dict.fromkeys(a for a in artists if a))   # "NOTION, NOTION" -> "NOTION"
-    if len(names) <= 1:
-        return names[0] if names else ""
-    return ", ".join(names[:-1]) + f" {AND.get(lang, 'and')} " + names[-1]
+    """The first two, like a DJ says them: five collaborators read out is a mouthful."""
+    names = list(dict.fromkeys(a for a in artists if a))[:2]   # "NOTION, NOTION" -> "NOTION"
+    return f" {AND.get(lang, 'and')} ".join(names)
+
+
+def speakable(name: str) -> str:
+    """'COULD BE WRONG' -> 'Could Be Wrong': voices spell out capitals letter by letter.
+    Only all-caps words of 4+ letters with a vowel (and the short ones beside them in an
+    all-caps name), so MGMT, AC/DC or SZA are still spelled out."""
+    def word(w: str) -> bool:
+        return w.isupper() and any(c in "AEIOUY" for c in unicodedata.normalize("NFD", w))
+    words = re.findall(r"[^\W\d_]+", name)
+    if not any(word(w) and len(w) >= 4 for w in words):
+        return name
+    whole = name.isupper()
+    return re.sub(r"[^\W\d_]+", lambda m: m[0].capitalize()
+                  if word(m[0]) and (whole or len(m[0]) >= 4) else m[0], name)
 
 
 class ScriptWriter:
@@ -95,12 +111,11 @@ class ScriptWriter:
             language=LANGUAGES[self.lang],
             min_words=int(brk.min_seconds * rate), max_words=self.max_words,
             min_s=brk.min_seconds, max_s=brk.max_seconds,
-            station_rule=" any station name," if not station else "",
+            station_rule=", any station name," if not station else ",",
         )
         if station:
-            self.system += (f"- The station is called {station}. Now and then, about every "
-                            f"fourth break and never in every one, work it in naturally "
-                            f"(\"You're listening to {station}\").\n")
+            self.system += (f"- The station is called {station}. Say its name only when the "
+                            f"prompt has a STATION section.\n")
         if brk.transition == "duck":
             self.system += ("- You talk over the music: the previous song fades out under your "
                             "voice, and the next song starts quietly underneath about halfway "
@@ -109,15 +124,19 @@ class ScriptWriter:
 
     @staticmethod
     def build_prompt(facts: Facts, has_previous: bool, now: datetime | None = None,
-                     kind: str = "", other_host: str = "") -> str:
+                     kind: str = "", other_host: str = "", station: bool = False,
+                     clock: bool = True) -> str:
         """The user message. Contains no Spotify data: only facts, placeholders, the time and,
         for a farewell/arrival break, the other host's (user-typed) name."""
         now = now or datetime.now()
         part = ("night" if now.hour < 5 else "morning" if now.hour < 12 else
                 "afternoon" if now.hour < 17 else "evening" if now.hour < 22 else "night")
-        parts = [f"LOCAL TIME\n{now:%A %H:%M} ({part}). If you greet the listener or mention the "
-                 "time of day, match this, even if your personality describes another time of day: "
-                 "keep the personality's style, not its clock.",
+        parts = [f"LOCAL TIME\n{now:%A %H:%M} ({part}). " + (
+                 "You may greet the listener by the time of day or mention the time. Match this, "
+                 "even if your personality describes another time of day: keep the personality's "
+                 "style, not its clock." if clock else
+                 "Don't mention the time, the day or the time of day in this break, and don't "
+                 "greet the listener with it (no \"good morning\"): you did that recently."),
                  "NEXT SONG\nRefer to it as {song} by {artist}."]
         if has_previous:
             parts.append("SONG THAT JUST FINISHED\nYou may mention it in passing as {prev_song} "
@@ -134,6 +153,9 @@ class ScriptWriter:
                          f"from {other_host or 'the previous host'}. Greet the listener, introduce "
                          f"yourself (by your on-air name, if you have one), and introduce the next song. "
                          f"You may go up to 10 words over the usual length.")
+        if station:
+            parts.append("STATION\nWork the station's name in naturally in this break "
+                         "(\"You're listening to ...\").")
         parts.append("Write the talk break now.")
         return "\n\n".join(parts)
 
@@ -144,14 +166,18 @@ class ScriptWriter:
         if previous:
             values.update(prev_song=base_title(previous.title),
                           prev_artist=_join_artists(previous.artists, self.lang))
-        text = PLACEHOLDER.sub(lambda m: values.get((m.group(1) or "").lower(), m.group(0)), text)
-        if PLACEHOLDER.search(text):
-            raise ScriptError(f"unknown placeholder left in script: {PLACEHOLDER.search(text).group(0)}")
-        return text
+        values = {k: speakable(v) for k, v in values.items()}
+        # check before filling: a real title may contain braces, e.g. "{Intro}"
+        for m in PLACEHOLDER.finditer(text):
+            if (m.group(1) or "").lower() not in values:
+                raise ScriptError(f"unknown placeholder left in script: {m.group(0)}")
+        return PLACEHOLDER.sub(lambda m: values[m.group(1).lower()], text)
 
     def write(self, next_track: Track, facts: Facts, previous: Track | None = None,
-              kind: str = "", other_host: str = "") -> str:
-        user = self.build_prompt(facts, previous is not None, kind=kind, other_host=other_host)
+              kind: str = "", other_host: str = "", station: bool = False,
+              clock: bool = True) -> str:
+        user = self.build_prompt(facts, previous is not None, kind=kind, other_host=other_host,
+                                 station=station, clock=clock)
 
         text = self._claude(user) if self.llm.provider == "anthropic" else self._ollama(user)
         text = text.strip('"“”„').strip()
@@ -169,7 +195,8 @@ class ScriptWriter:
                 model=self.llm.model,
                 max_tokens=4000,
                 system=self.system,
-                output_config={"effort": self.llm.effort},
+                **({} if self.llm.model.startswith(NO_EFFORT) else
+                   {"output_config": {"effort": self.llm.effort}}),
                 messages=[{"role": "user", "content": user}],
             )
         except anthropic.APIConnectionError as e:

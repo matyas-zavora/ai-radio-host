@@ -8,6 +8,7 @@ import signal
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import gi
@@ -16,13 +17,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
-from .audio import AudioError, ClipPlayer  # noqa: E402
-from .config import (CONFIG_DIR, DEFAULT_PERSONALITY, DEV, LANGUAGES, PROJECT_DIR, Config,  # noqa: E402
-                     add_host, delete_host, load_config, save_config, switch_host, update_host,
-                     voice_engine)
+from .audio import AudioError, ClipPlayer, pick_jingle, sound_seconds  # noqa: E402
+from .config import (DEFAULT_PERSONALITY, LANGUAGES, Config, add_host, delete_host,  # noqa: E402
+                     env_file, load_config, save_config, switch_host, update_host, voice_engine)
+from .ducking import Ducker  # noqa: E402
+from .models import _fmt  # noqa: E402
 from .spotify_api import NotAuthorized, SpotifyClient  # noqa: E402
 from . import voices as voice_catalog  # noqa: E402
-from .tts import wav_seconds  # noqa: E402
+from . import station_id  # noqa: E402
 
 APP_ID = "dev.zavoram.RadioHost"
 log = logging.getLogger("radiohost")
@@ -100,11 +102,6 @@ CSS = """
 """
 
 
-def _fmt(ms: int) -> str:
-    s = max(0, ms) // 1000
-    return f"{s // 60}:{s % 60:02d}"
-
-
 def _combo(title: str, items: list[str], current: str, labels: list[str] | None = None):
     if current not in items:
         items = items + [current]
@@ -171,6 +168,7 @@ class Window(Adw.ApplicationWindow):
 
         self.connect("close-request", self._on_close)
         GLib.timeout_add(250, self._refresh)
+        self._station_ids()
         from .setup_wizard import setup_needed
         if setup_needed():
             GLib.idle_add(lambda: self.open_setup() and False)
@@ -415,6 +413,9 @@ class Window(Adw.ApplicationWindow):
         elif host.force_break:
             self.break_btn.set_sensitive(False)
             self.break_btn.set_label("Break requested")
+        elif host.break_due:
+            self.break_btn.set_sensitive(False)
+            self.break_btn.set_label("Break after this song")
         else:
             self.break_btn.set_sensitive(host.talking is None)
             self.break_btn.set_label("Break after this song")
@@ -460,7 +461,7 @@ class Window(Adw.ApplicationWindow):
             self.mic_next.set_visible(bool(subtitle))
         entries = list(self.app.history)
         # rebuild on a new break, and when a break's audio is ready (adds its ▶ button)
-        if (len(entries), sum(bool(e["audio"]) for e in entries)) != self.history_len:
+        if self._history_key(entries) != self.history_len:
             self._rebuild_history(entries)
         return True
 
@@ -486,13 +487,18 @@ class Window(Adw.ApplicationWindow):
                 row.add_suffix(btn)
             self.history_group.add(row)
             self.history_rows.append(row)
-        self.history_len = (len(entries), sum(bool(e["audio"]) for e in entries))
+        self.history_len = self._history_key(entries)
+
+    @staticmethod
+    def _history_key(entries: list[dict]) -> tuple:
+        # the newest entry, not the count: the history is capped, so its length stops changing
+        return (id(entries[-1]) if entries else 0, sum(bool(e["audio"]) for e in entries))
 
     def _play(self, path: Path, sample: bool = False) -> None:
         clip = self._clip()
         if clip:
             clip.start(path)
-            self.clip_ends_at = time.monotonic() + wav_seconds(path)
+            self.clip_ends_at = time.monotonic() + sound_seconds(path)
             self._sample_playing = sample
 
     def _stop_sample(self) -> None:
@@ -595,15 +601,35 @@ class Window(Adw.ApplicationWindow):
         self.s_max = _spin("Longest break", 5, 90, 1, c.brk.max_seconds, "seconds of speech")
         self.s_played = _spin("Song counts after", 0, 180, 5, c.brk.min_played_seconds,
                               "seconds played (skips before that don't count)")
-        self.s_transition = _combo("Transition", ["duck", "pause"], c.brk.transition,
-                                   ["Talk over the music (smooth)", "Pause the music"])
+        self.s_transition = _combo("Transition", ["duck", "pause", "jingle"], c.brk.transition,
+                                   ["Talk over the music (smooth)", "Pause the music",
+                                    "Jingle break"])
+        self.s_jingle_fade = Adw.SwitchRow(title="Fade", active=c.brk.jingle_fade,
+                                           subtitle="Fade the song out before the break and "
+                                                    "the next one in after it")
+        self.s_jingle_fade.connect("notify::active", lambda *_: self._transition_rows())
+        self.s_jingle_start = self._jingle_row("Sound before the host", "start", c.brk.jingle_start,
+                                               "Built-in (chime or sweep)")
+        self.s_jingle_end = self._jingle_row("Sound after the host", "end", c.brk.jingle_end,
+                                             "Built-in (short sting)")
+        self.s_bed = _combo("Music under the host", ["", "none"], c.brk.bed,
+                            ["House, bright house or disco (a random one each break)",
+                             "No music"])
+        bed_test = Gtk.Button(icon_name="media-playback-start-symbolic", valign=Gtk.Align.CENTER,
+                              css_classes=["flat"], tooltip_text="Play one")
+        bed_test.connect("clicked", lambda _b: self._play_bed())
+        self.s_bed.add_suffix(bed_test)
+        self.s_bed_level = _spin("Music under the host: volume", 2, 50, 1, c.brk.bed_level,
+                                 "% of the voice's volume, a little lower while the host speaks")
         self.s_duck = _spin("Music volume while talking", 0, 100, 5, c.brk.duck_level)
         self.s_duck.connect("notify::value", lambda *_: self._duck_subtitle())
         self._duck_subtitle()
         self.s_lead = _spin("Pause before song end", 200, 3000, 100, c.brk.lead_ms,
                             "milliseconds (pause mode)")
         self.s_transition.connect("notify::selected", lambda *_: self._transition_rows())
-        for w in (self.s_every, self.s_transition, self.s_duck, self.s_min, self.s_max,
+        for w in (self.s_every, self.s_transition, self.s_jingle_fade, self.s_duck,
+                  self.s_jingle_start, self.s_jingle_end,
+                  self.s_bed, self.s_bed_level, self.s_min, self.s_max,
                   self.s_played, self.s_lead):
             g.add(w)
         self._transition_rows()
@@ -623,8 +649,7 @@ class Window(Adw.ApplicationWindow):
             g.add(w)
         page.add(g)
 
-        env_file = (PROJECT_DIR if DEV else CONFIG_DIR) / ".env"
-        g = Adw.PreferencesGroup(title="Accounts", description=f"Keys live in {env_file}")
+        g = Adw.PreferencesGroup(title="Accounts", description=f"Keys live in {env_file()}")
         self.acc_spotify = Adw.ActionRow(title="Spotify")
         self.acc_login = Gtk.Button(label="Log in", valign=Gtk.Align.CENTER)
         self.acc_login.connect("clicked", self._spotify_login)
@@ -662,13 +687,101 @@ class Window(Adw.ApplicationWindow):
             f"Music plays at {v} % of its normal volume ({100 - v} % quieter)")
 
     def _transition_rows(self) -> None:
-        duck = self.s_transition.items[self.s_transition.get_selected()] == "duck"
-        self.s_duck.set_visible(duck)
-        self.s_lead.set_visible(not duck)
-        self.s_transition.set_subtitle(
-            "The music fades down, the next song starts under the voice. Needs the music "
-            "on this computer; otherwise it pauses." if duck
-            else "The music stops while the host talks.")
+        mode = self.s_transition.items[self.s_transition.get_selected()]
+        self.s_duck.set_visible(mode == "duck")
+        self.s_lead.set_visible(mode != "duck")
+        self.s_jingle_fade.set_visible(mode == "jingle")
+        self.s_jingle_start.set_visible(mode == "jingle")
+        self.s_jingle_end.set_visible(mode == "jingle")
+        self.s_bed.set_visible(mode == "jingle")
+        self.s_bed_level.set_visible(mode == "jingle")
+        self.s_transition.set_subtitle({
+            "duck": "The music fades down, the next song starts under the voice. Needs the music "
+                    "on this computer; otherwise it pauses.",
+            "jingle": ("The song fades out, a jingle plays, the host talks over quiet music, "
+                       "another jingle, and the next song fades in. Without the music on this "
+                       "computer it just pauses." if self.s_jingle_fade.get_active() else
+                       "The song plays to its end, a jingle plays, the host talks over quiet "
+                       "music, another jingle, and the next song starts."),
+        }.get(mode, "The music stops while the host talks."))
+
+    def _jingle_row(self, title: str, which: str, value: str, built_in: str) -> Adw.ComboRow:
+        """Built-in, none, the station's IDs, or your own file or folder (a random sound from
+        it each break)."""
+        items = ["", "none", station_id.SETTING]
+        labels = [built_in, "No sound", "Station ID (the station's name and a slogan)"]
+        if value not in items:
+            items.append(value)
+            labels.append(self._jingle_label(value))
+        row = _combo(title, items, value, labels)
+        for icon, tip, folder in (("document-open-symbolic", "Choose a sound file…", False),
+                                  ("folder-open-symbolic", "Choose a folder: a random sound each "
+                                                           "break", True)):
+            btn = Gtk.Button(icon_name=icon, valign=Gtk.Align.CENTER, css_classes=["flat"],
+                             tooltip_text=tip)
+            btn.connect("clicked", lambda _b, f=folder: self._pick_jingle(row, f))
+            row.add_suffix(btn)
+        test = Gtk.Button(icon_name="media-playback-start-symbolic", valign=Gtk.Align.CENTER,
+                          css_classes=["flat"], tooltip_text="Play one")
+        test.connect("clicked", lambda _b: self._play_jingle(row, which))
+        row.add_suffix(test)
+        row.connect("notify::selected", lambda *_: self._jingle_subtitle(row))
+        self._jingle_subtitle(row)
+        return row
+
+    @staticmethod
+    def _jingle_subtitle(row: Adw.ComboRow) -> None:
+        row.set_subtitle(
+            "Made for your station's name (Host tab): changing the name makes new ones"
+            if row.items[row.get_selected()] == station_id.SETTING else "")
+
+    @staticmethod
+    def _jingle_label(value: str) -> str:
+        path = Path(value).expanduser()
+        return f"{path.name}/ (random)" if path.is_dir() else path.name
+
+    def _play_bed(self) -> None:
+        from . import beds
+        bed = beds.pick(self.s_bed.items[self.s_bed.get_selected()])
+        if bed:
+            self._play(bed, sample=True)
+
+    def _play_jingle(self, row: Adw.ComboRow, which: str) -> None:
+        setting = row.items[row.get_selected()]
+        ids = []
+        if setting == station_id.SETTING:
+            cfg = load_config()
+            ids = station_id.available(cfg)
+            if not ids:
+                cfg.brk.transition, cfg.brk.jingle_start = "jingle", setting   # as if saved
+                self._station_ids(cfg)
+                self.toast("The station IDs are still being made…")
+                return
+        sound = pick_jingle(setting, which, ids)
+        if sound:
+            self._play(sound, sample=True)
+
+    def _pick_jingle(self, row: Adw.ComboRow, folder: bool) -> None:
+        def done(dialog, result):
+            try:
+                f = (dialog.select_folder_finish if folder else dialog.open_finish)(result)
+            except GLib.Error:
+                return   # cancelled
+            path, model = f.get_path(), row.get_model()
+            if len(row.items) > 3:   # replace the previous own file or folder
+                row.items.pop()
+                model.remove(3)
+            row.items.append(path)
+            model.append(self._jingle_label(path))
+            row.set_selected(3)
+        dialog = Gtk.FileDialog(title="Choose a folder of sounds" if folder else "Choose a sound")
+        if folder:
+            dialog.select_folder(self, None, done)
+        else:
+            audio = Gtk.FileFilter(name="Audio files")
+            audio.add_mime_type("audio/*")
+            dialog.set_default_filter(audio)
+            dialog.open(self, None, done)
 
     def _confirm_reset(self) -> None:
         dialog = Adw.AlertDialog(
@@ -730,7 +843,12 @@ class Window(Adw.ApplicationWindow):
             c.brk.min_played_seconds = int(self.s_played.get_value())
             c.brk.lead_ms = int(self.s_lead.get_value())
             c.brk.transition = self.s_transition.items[self.s_transition.get_selected()]
+            c.brk.jingle_fade = self.s_jingle_fade.get_active()
             c.brk.duck_level = int(self.s_duck.get_value())
+            c.brk.jingle_start = self.s_jingle_start.items[self.s_jingle_start.get_selected()]
+            c.brk.jingle_end = self.s_jingle_end.items[self.s_jingle_end.get_selected()]
+            c.brk.bed = self.s_bed.items[self.s_bed.get_selected()]
+            c.brk.bed_level = int(self.s_bed_level.get_value())
             c.tts.fallback = "piper" if self.s_fallback.get_active() else ""
             c.tts.google_monthly_char_limit = int(self.s_budget.get_value())
             c.llm.ollama_url = self.s_ollama_url.get_text().strip() or c.llm.ollama_url
@@ -745,12 +863,22 @@ class Window(Adw.ApplicationWindow):
         page = Adw.PreferencesPage()
 
         # 0. the station: its name and the hosts taking turns
-        g = Adw.PreferencesGroup(title="Station")
+        g = self.st_group = Adw.PreferencesGroup(title="Station")
         self.st_name = Adw.EntryRow(title="Station name (optional)", text=c.station.name,
                                     show_apply_button=True)
         self.st_name.connect("apply", lambda *_: self._update_and_apply(
             lambda cfg: setattr(cfg.station, "name", self.st_name.get_text().strip()),
             "Station saved."))
+        self.st_say = Adw.EntryRow(title="How the station IDs say it (optional)",
+                                   text=c.station.say_as, show_apply_button=True)
+        self.st_say.set_tooltip_text('Spell it the way it sounds, e.g. "Segway F M!"')
+        self.st_say.connect("apply", lambda *_: self._update_and_apply(
+            lambda cfg: setattr(cfg.station, "say_as", self.st_say.get_text().strip()),
+            "Saved."))
+        self.st_every = _spin("Say the name every N breaks", 1, 20, 1, c.station.every,
+                              "Counted by the app; every handover says it too")
+        self._every_save = 0
+        self.st_every.connect("notify::value", lambda *_: self._on_station_every())
         self.rot_switch = Adw.SwitchRow(title="Rotate hosts", active=c.rotation.enabled)
         self.rot_switch.connect("notify::active", lambda r, _p: self._update_and_apply(
             lambda cfg: setattr(cfg.rotation, "enabled", r.get_active()),
@@ -759,7 +887,7 @@ class Window(Adw.ApplicationWindow):
                                  "Each host's time on the mic, then the next one takes over")
         self._rot_save = 0
         self.rot_minutes.connect("notify::value", lambda *_: self._on_rot_minutes())
-        for w in (self.st_name, self.rot_switch, self.rot_minutes):
+        for w in (self.st_name, self.st_say, self.st_every, self.rot_switch, self.rot_minutes):
             g.add(w)
         page.add(g)
 
@@ -839,6 +967,28 @@ class Window(Adw.ApplicationWindow):
         save_config(self.cfg)
         self.app.apply_changes()
         self.toast(message + (" Applying…" if self.app.running else ""))
+        self._station_ids()
+
+    def _station_ids(self, cfg: Config | None = None) -> None:
+        """Show what the station IDs depend on, and make them if they're picked and missing."""
+        cfg = cfg or self.cfg
+        if not hasattr(self, "st_group"):
+            return
+        on = station_id.wanted(cfg)
+        self.st_say.set_visible(on)
+        if not cfg.station.say_as.strip():     # show how it's said now, not an empty field
+            self.st_say.set_text(station_id.spoken(cfg, cfg.host.language))
+        self.st_group.set_description(
+            "Station IDs are on (Settings → Breaks): changing the station name or how it's said "
+            "makes new ones in the background, about 10 seconds, with the host's voice engine "
+            "(Google: about 700 characters)." + (" Segue FM's come with the app." if
+                                                 station_id.is_default(cfg) else "")
+            if on else None)
+
+        def done(message):
+            GLib.idle_add(lambda: self.toast(message) and False)
+        if station_id.ensure(cfg, done):
+            self.toast(f"Making station IDs for {cfg.station.name.strip()}…")
 
     def _on_lang_changed(self) -> None:
         lang = self._lang()
@@ -1134,6 +1284,20 @@ class Window(Adw.ApplicationWindow):
             return False
         self._rot_save = GLib.timeout_add(800, save)
 
+    def _on_station_every(self) -> None:
+        """Like the rotation spinner: save once it settles."""
+        if self._every_save:
+            GLib.source_remove(self._every_save)
+
+        def save():
+            self._every_save = 0
+            n = int(self.st_every.get_value())
+            self._update_and_apply(lambda c: setattr(c.station, "every", n),
+                                   "Station name in every break." if n == 1 else
+                                   f"Station name every {n} breaks.")
+            return False
+        self._every_save = GLib.timeout_add(800, save)
+
     def _volume_scale(self) -> Gtk.Scale:
         """A volume slider; every slider shares one adjustment, so they move together."""
         if self.vol_adj is None:
@@ -1201,7 +1365,7 @@ class App(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.window: Window | None = None
         self.host = None
-        self.history: list[dict] = []   # every break since the app opened, across host restarts
+        self.history: deque[dict] = deque(maxlen=50)   # recent breaks, across host restarts
         self.thread: threading.Thread | None = None
         self.held = False
         self.tray = None
@@ -1215,6 +1379,10 @@ class App(Adw.Application):
 
     def do_startup(self):
         Adw.Application.do_startup(self)
+        Ducker.recover()
+        # A volume left lowered while Spotify was closed: retry for the app's lifetime (cheap with
+        # no state file); only off air, on air the loop retries on its own thread, never mid-duck.
+        GLib.timeout_add_seconds(10, lambda: self.running or Ducker.recover() or True)
         css = Gtk.CssProvider()
         css.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(

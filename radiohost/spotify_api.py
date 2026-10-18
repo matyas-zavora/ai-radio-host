@@ -156,16 +156,20 @@ class SpotifyClient:
     def _refresh(self) -> None:
         if not self.authorized:
             raise NotAuthorized("not logged in, run: radiohost auth")
-        r = self.http.post(TOKEN_URL, data={
-            "grant_type": "refresh_token",
-            "refresh_token": self._token["refresh_token"],
-            "client_id": self.client_id,
-        })
-        if r.status_code in (400, 401):
-            raise NotAuthorized(f"refresh rejected ({r.text}), run: radiohost auth")
-        if r.status_code != 200:
-            raise SpotifyError(f"token refresh failed: {r.status_code}")
-        self._save_token(r.json())
+        try:
+            r = self.http.post(TOKEN_URL, data={
+                "grant_type": "refresh_token",
+                "refresh_token": self._token["refresh_token"],
+                "client_id": self.client_id,
+            })
+            if r.status_code in (400, 401):
+                raise NotAuthorized(f"refresh rejected ({r.text}), run: radiohost auth")
+            if r.status_code != 200:
+                raise SpotifyError(f"token refresh failed: {r.status_code}")
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as e:   # network down / garbage: a SpotifyError for callers
+            raise SpotifyError(f"token refresh failed: {e}") from e
+        self._save_token(data)
         log.debug("Spotify token refreshed")
 
     def _access_token(self, force_refresh: bool = False) -> str:
@@ -198,7 +202,10 @@ class SpotifyClient:
                 return None
             if r.status_code >= 400:
                 raise SpotifyError(f"{method} {path}: {r.status_code} {r.text[:200]}")
-            return r.json()
+            try:
+                return r.json()
+            except ValueError as e:
+                raise SpotifyError(f"{method} {path}: bad JSON ({e})") from e
         raise NotAuthorized("Spotify keeps returning 401, run: radiohost auth")
 
     def queue(self) -> tuple[Track | None, list[Track]]:

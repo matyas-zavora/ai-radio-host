@@ -39,8 +39,11 @@ with real facts about the song and the artist. Then the music carries on.
   (free, offline).
 - **A real app.** GTK4 window with a studio ON AIR sign, a tray icon, a voice
   picker with samples, and a setup wizard that does the configuration for you.
-- **Two transitions.** By default the music **pauses** while the host talks.
-  Optionally the host can **talk over the music**: it fades down at the end of
+- **Three transitions.** By default the music **pauses** while the host talks.
+  A **jingle break** fades the song out, plays a station jingle, the host talks
+  over quiet music, a short sting, and the next song fades in (see
+  [Jingle break](#jingle-break)). Optionally the host can
+  **talk over the music**: it fades down at the end of
   the song, the next song starts quietly under the voice, and the music fades
   back up (see [Talking over the music](#talking-over-the-music)).
 
@@ -285,7 +288,7 @@ after 3 minutes and says what to check. Still stuck?
 |---|---|
 | **On Air** | The studio sign: grey **OFF**; green **READY** while waiting, with how many songs are left or a countdown to the break; red pulsing **ON AIR** while the host talks, with the time left. Also the on-air switch, the host and voice volume, **Break after this song**, the current song, and every break since the app opened (who said it, Song 1 → Song 2; ▶ replays one). |
 | **Host** | Everything about the host, applied immediately: the **station** (its name, and **Rotate hosts** every N minutes, see below); language, name, personality, and saved **hosts** (pick one from the list to switch name, personality and voice together; **New Host…** creates another); the **script writer** (Claude Sonnet 5, Haiku 4.5, Opus 5, or a local Ollama model); the **voice** (volume with a ▶ test, and all Google and Piper voices for the language with ▶ samples). Each language keeps its own voice. |
-| **Settings** | Breaks (how often, the transition, music volume while talking, length, when a skipped song still counts), advanced options, accounts, **Run setup again**, and **Reset everything**. |
+| **Settings** | Breaks (how often, the transition, the sounds before and after the host: built-in, your own file, or a folder of sounds played at random, music volume while talking, length, when a skipped song still counts), advanced options, accounts, **Run setup again**, and **Reset everything**. |
 | **Log** | What the app is doing, including the full text of every break and why a break was skipped. |
 | **Contact** | Version, links to the project page, bug reports, ideas (in Discussions) and updates, **Copy system info** for bug reports, and credits. |
 
@@ -304,10 +307,66 @@ you close the window while on air, the app asks whether to keep running in the
 background. (On macOS there's no tray: Cmd+W or the close button hides the window and
 the host keeps going; the Dock icon or Cmd+Tab brings it back, and Cmd+Q quits.)
 
+## Jingle break
+
+**Settings → Breaks → Transition → Jingle break**: a jingle, the host over quiet
+music, another jingle, then the next song.
+
+- **Fade** on (the default): near the end of the song the Spotify app's volume
+  fades to silence, the music pauses, the break plays, and the next song fades
+  back in. Off: the song plays to its natural end, the break plays, and the next
+  song starts normally.
+- Nothing of ours plays while Spotify is audible, so like the default pause mode
+  it doesn't overlap Spotify audio.
+- **Sound before the host** and **Sound after the host** each take a built-in
+  sound (a chime or a radio sweep before, a short sting after), **No sound**,
+  **Station ID** (see below), your own file, or **a folder**: then each break plays a random sound from it,
+  never the same one twice in a row. ▶ plays one. Formats: whatever your audio
+  player handles (WAV always; MP3, OGG, FLAC usually). A missing file or empty
+  folder falls back to the built-in sound.
+- The fade needs the music on this computer (like talking over the music); with
+  a phone or speaker it just pauses, still with the jingle.
+- The built-in sounds are synthesized by `tools/make_jingles.py` (no third-party
+  audio).
+
+### Music under the host
+
+In jingle mode the host doesn't talk over silence: a quiet music bed plays under
+the voice, starting a beat before the first word and fading out after the last.
+It's mixed into the host's clip when the break is prepared, so it lasts exactly
+as long as the talking. Each break picks one of three built-in loops at random
+(house, bright house, disco; made by `tools/make_beds.py`), never the same one
+twice in a row. **Music under the host** turns it off, and its volume is a
+setting (% of the voice). Spotify is paused all the while, so it doesn't mix
+with Spotify audio.
+
+### Station IDs
+
+Pick **Station ID** as the sound before (or after) the host and each break opens
+with a real station jingle: a short beat with the station's name ("Seg-Seg-Se-Se-
+Segue FM!") and a slogan, the second half of it through a small-radio effect
+("You pick the music. *We do the talking.*"). Every time a different one: two
+voices, three slogans and two openings, in the host's language (English or Czech).
+
+- The ones for **Segue FM** come with the app (`tools/make_station_ids.py` makes
+  them).
+- **Another station name** (Host tab) gets its own, made by the app in the
+  background, about 10 seconds, with the host's voice engine: Google's voices
+  (about 700 characters of the free tier) or the Piper voice. Until they're
+  ready, breaks use the built-in sound.
+- **Changing the station name, how it's said or the host's language makes new
+  ones** (only while Station ID is picked). If the voice reads the name wrong,
+  spell it the way it sounds in **How the station IDs say it** (e.g. "Segway F M!").
+- They only play in this transition (jingle break).
+
 ## Station & DJ rotation
 
-Give the station a name on the Host tab and the host mentions it now and then
-("You're listening to …"); leave it empty and no station is ever named.
+Give the station a name on the Host tab and the host says it ("You're listening
+to …") in the first break, then every N breaks (**Say the name every N breaks**,
+4 by default), and in every farewell and arrival. The app counts the breaks, not
+the AI. It starts as Segue FM; leave the name empty and no station is ever named.
+The time works the same way: the host greets with it or mentions it at most
+once an hour, and in every farewell and arrival.
 
 With two or more saved hosts, **Rotate hosts** makes them take turns like a real
 station: after **Every N minutes** on the mic, the next break is the host's
@@ -467,12 +526,12 @@ instead of `~/.config/ai-radio-host/`.
 |---|---|
 | `radiohost/player.py` | Player control: MPRIS (any Spotify app), AppleScript (macOS), Spotifast CLI, Spotify Web API, with fallback |
 | `radiohost/spotify_api.py` | PKCE login, token refresh, rate-limit back-off, queue |
-| `radiohost/loop.py` | Counting songs, planning breaks, queue checks, pause or talk-over |
+| `radiohost/loop.py` | Counting songs, planning breaks, queue checks, pause, jingle or talk-over |
 | `radiohost/facts.py` | Wikipedia and MusicBrainz lookups |
 | `radiohost/script.py` | The host prompt (Claude or Ollama), placeholders, validation |
 | `radiohost/tts.py`, `voices.py` | Google and Piper voices, monthly budget, samples |
 | `radiohost/ducking.py` | Lowering and restoring the player's volume |
-| `radiohost/audio.py` | Playing the clip |
+| `radiohost/audio.py`, `sounds/` | Playing the clip, the built-in jingles (`tools/make_jingles.py`) |
 | `radiohost/gui.py`, `setup_wizard.py`, `tray.py` | The app, the wizard, the tray icon |
 | `radiohost/macos.py`, `macos/` | macOS: window behaviour, the `.app` bundle (built by the Homebrew formula) |
 | `radiohost/config.py` | Settings and keys |

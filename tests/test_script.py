@@ -28,8 +28,8 @@ def test_prompt_contains_no_spotify_data():
 def test_fill_placeholders():
     w = writer()
     out = w.fill("That was {prev_song} by {prev_artist}. Here's {Song} by { artist }.", NEXT, PREV)
-    assert out == "That was The Days by Chrystal and NOTION. Here's Bohemian Rhapsody by Queen."
-    assert writer("cs").fill("{prev_artist}", NEXT, PREV) == "Chrystal a NOTION"
+    assert out == "That was The Days by Chrystal and Notion. Here's Bohemian Rhapsody by Queen."
+    assert writer("cs").fill("{prev_artist}", NEXT, PREV) == "Chrystal a Notion"
 
 
 def test_unknown_or_unfillable_placeholder_fails():
@@ -42,11 +42,20 @@ def test_unknown_or_unfillable_placeholder_fails():
 def test_prompt_has_local_time():
     prompt = writer().build_prompt(Facts([]), has_previous=False, now=datetime(2026, 10, 16, 21, 4))
     assert "Friday 21:04 (evening)" in prompt
+    assert "You may greet" in prompt
+    quiet = writer().build_prompt(Facts([]), False, clock=False)
+    assert "Don't mention the time" in quiet and "You may greet" not in quiet
 
 
 def test_station_name_only_when_set():
     assert "Segue FM" in writer(station="Segue FM").system
     assert "any station name" in writer().system
+    assert "STATION" in writer().build_prompt(Facts([]), False, station=True)
+    assert "STATION" not in writer().build_prompt(Facts([]), False)
+
+
+def test_time_of_day_is_not_forbidden():
+    assert "time of day" not in writer().system
 
 
 def test_farewell_and_arrival_prompts_name_hosts_but_no_spotify_data():
@@ -60,3 +69,42 @@ def test_farewell_and_arrival_prompts_name_hosts_but_no_spotify_data():
         assert "LOCAL TIME" in prompt and "{song}" in prompt
         for spotify_value in ("Bohemian", "Queen", "spotify:track", "The Days"):
             assert spotify_value not in prompt
+
+
+def test_capitals_are_read_as_words_not_letters():
+    from radiohost.script import speakable
+    assert speakable("COULD BE WRONG") == "Could Be Wrong"
+    assert speakable("LOSTBOYJAY") == "Lostboyjay"
+    assert speakable("Riton, NOTION & MGMT") == "Riton, Notion & MGMT"
+    assert speakable("PŘÍLIŠ ŽLUŤOUČKÝ KŮŇ") == "Příliš Žluťoučký Kůň"
+    for keep in ("AC/DC", "SZA", "MGMT", "Running Around", "DJ Snake"):
+        assert speakable(keep) == keep
+
+
+def test_only_the_first_two_artists_are_read():
+    from radiohost.models import Track
+    many = Track("Friday", ("Riton", "Nightcrawlers", "Mufasa & Hypeman", "Dopamine"))
+    assert writer().fill("{artist}", many, None) == "Riton and Nightcrawlers"
+
+
+def test_braces_in_a_real_title_are_not_a_placeholder():
+    intro = Track("{Intro}", ("Queen",))
+    assert writer().fill("Here's {song} by {artist}.", intro, None) == "Here's {Intro} by Queen."
+
+
+def test_effort_only_sent_to_models_that_support_it():
+    from types import SimpleNamespace as NS
+    sent = []
+
+    class Messages:
+        def create(self, **kw):
+            sent.append(kw)
+            return NS(usage=NS(input_tokens=1, output_tokens=1), stop_reason="end_turn",
+                      content=[NS(type="text", text="Hi.")])
+
+    w = writer()
+    w.client = NS(messages=Messages())
+    for model in ("claude-haiku-4-5", "claude-sonnet-5"):
+        w.llm = LLMConfig(provider="anthropic", model=model)
+        assert w._claude("go") == "Hi."
+    assert "output_config" not in sent[0] and "effort" in sent[1]["output_config"]

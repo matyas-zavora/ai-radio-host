@@ -3,7 +3,9 @@
 # Secrets (API keys) go in .env, not here.
 
 [station]
-name = ""                 # mentioned now and then ("You're listening to ..."); "" = never
+name = "Segue FM"         # "You're listening to ..."; "" = never
+every = 4                 # the name in the first break, every 4th after it, and every handover
+say_as = ""               # how the station IDs' voice says the name ("" = as written)
 
 [rotation]
 enabled = false           # saved hosts take turns: farewell break, then the next host's arrival
@@ -16,9 +18,15 @@ lead_ms = 800             # pause this long before the current track ends
 min_seconds = 15          # target length of the spoken break
 max_seconds = 25
 transition = "pause"      # pause = stop the music | duck = talk over the lowered music (radio style, see README)
+#                           jingle = fade out, pause, jingle, talk, sting, next song
 duck_level = 30           # music volume while the host talks, % of normal
 fade_down_ms = 1500
 fade_up_ms = 3000
+jingle_start = ""         # jingle mode, before the host: "" = built-in, "none", "station-id", or your own file or folder
+jingle_end = ""           # after the host: the same ("" = a short sting); a folder plays a random sound each time
+jingle_fade = true        # jingle mode: fade the song out before the break and the next one in after
+bed = ""                  # jingle mode, music under the host: "" = built-in (house, bright house, disco at random), "none"
+bed_level = 14            # its volume, % of the voice's peak
 
 [host]
 language = "en"           # "en" or "cs"; override per run with --lang

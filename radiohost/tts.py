@@ -67,6 +67,9 @@ class PiperTTS(TTSProvider):
         return out
 
 
+_budget_lock = threading.Lock()
+
+
 class CharBudget:
     """Monthly character counter, so the Google free tier is never exceeded by accident.
     Only counts this app's usage."""
@@ -90,11 +93,14 @@ class CharBudget:
                            f"({data['chars']}/{self.limit} chars in {data['month']})")
 
     def add(self, n: int) -> int:
-        data = self._load()
-        data["chars"] += n
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(data))
-        return data["chars"]
+        with _budget_lock:   # several threads speak at once (breaks, station IDs)
+            data = self._load()
+            data["chars"] += n
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data))
+            tmp.replace(self.path)
+            return data["chars"]
 
 
 class GoogleTTS(TTSProvider):
@@ -159,10 +165,3 @@ def build_tts(cfg: TTSConfig, language: str) -> TTSProvider:
         fallback = PiperTTS(cfg.piper_voices[language], cfg.piper_voices_dir)
     return FallbackTTS(primary, fallback)
 
-
-def wav_seconds(path: Path) -> float:
-    try:
-        with wave.open(str(path)) as wf:
-            return wf.getnframes() / float(wf.getframerate())
-    except (OSError, wave.Error, EOFError):
-        return 0.0
