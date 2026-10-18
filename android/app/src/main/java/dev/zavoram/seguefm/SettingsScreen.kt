@@ -79,11 +79,9 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
                     Slider(s.bedLevel.toFloat(), { s.bedLevel = it.toInt() }, valueRange = 4f..40f)
                 }
             }
-            val gap = a.getSharedPreferences("segue", 0).getLong("end_gap", 0)
-            if (gap > 0) Text("Spotify ends songs about ${(gap + 500) / 1000} s early (Crossfade or Automix), so breaks " +
-                              "start that much before the end. For breaks right at the end, turn both off in Spotify → " +
-                              "Settings → Playback.", style = MaterialTheme.typography.bodySmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("With Spotify's Crossfade or Automix on, songs end early and the break comes at the start " +
+                 "of the next song. For breaks at the end of a song, turn both off in Spotify → Settings → Playback.",
+                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Voice volume: ${s.voiceVolume} %", style = MaterialTheme.typography.bodyLarge)
             Slider(s.voiceVolume.toFloat(), { s.voiceVolume = it.toInt() }, valueRange = 20f..100f)
         }

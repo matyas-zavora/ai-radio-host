@@ -48,7 +48,7 @@ class Spotify(private val ctx: Context) {
 
     fun pause() = controller()?.transportControls?.pause()
     fun play() = controller()?.transportControls?.play()
-    fun next() = controller()?.transportControls?.skipToNext()
+    fun seekTo(ms: Long) = controller()?.transportControls?.seekTo(ms)
 
     companion object {
         const val PACKAGE = "com.spotify.music"

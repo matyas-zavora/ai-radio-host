@@ -93,6 +93,7 @@ fun OnAirScreen(a: MainActivity, pad: PaddingValues) {
 
 @Composable
 private fun OnAirSign(a: MainActivity, st: Station?) {
+    a.tick.intValue; Settings.rev.intValue   // its own reads: Compose skips it when only the parent redraws
     val s = a.s
     val on = st != null
     val talking = st?.talking != null
