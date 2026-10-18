@@ -25,6 +25,8 @@ from .models import _fmt  # noqa: E402
 from .spotify_api import NotAuthorized, SpotifyClient  # noqa: E402
 from . import voices as voice_catalog  # noqa: E402
 from . import station_id  # noqa: E402
+from . import stats  # noqa: E402
+from .tts import CharBudget  # noqa: E402
 
 APP_ID = "dev.zavoram.RadioHost"
 log = logging.getLogger("radiohost")
@@ -154,10 +156,13 @@ class Window(Adw.ApplicationWindow):
         stack.add_titled_with_icon(self._build_onair(), "onair", "On Air", "media-playback-start-symbolic")
         stack.add_titled_with_icon(self._build_host(), "host", "Host", "audio-input-microphone-symbolic")
         stack.add_titled_with_icon(self._build_settings(), "settings", "Settings", "emblem-system-symbolic")
+        stack.add_titled_with_icon(self._build_stats(), "stats", "Stats", "power-profile-performance-symbolic")
         stack.add_titled_with_icon(self._build_log(), "log", "Log", "utilities-terminal-symbolic")
         stack.add_titled_with_icon(self._build_contact(), "contact", "Contact", "help-about-symbolic")
         self.toasts.set_child(stack)
         stack.connect("notify::visible-child", lambda *_: self._stop_sample())
+        stack.connect("notify::visible-child-name",
+                      lambda s, _p: s.get_visible_child_name() == "stats" and self._refresh_stats())
 
         header = Adw.HeaderBar()
         header.set_title_widget(Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
@@ -566,6 +571,165 @@ class Window(Adw.ApplicationWindow):
         Gdk.Display.get_default().get_clipboard().set_content(
             Gdk.ContentProvider.new_for_value(GObject.Value(str, text)))
         self.toast("System info copied")
+
+    # ---------- Stats ----------
+
+    def _build_stats(self):
+        self.stats_page = Adw.PreferencesPage()
+        self._stats_groups: list[Adw.PreferencesGroup] = []
+        return self.stats_page
+
+    def _refresh_stats(self) -> None:
+        """Rebuilt from the file each time the tab opens: it's small, and always up to date."""
+        for g in self._stats_groups:
+            self.stats_page.remove(g)
+        s = stats.summary(stats.load())
+        groups = self._stats_groups = []
+
+        def group(**kw):
+            g = Adw.PreferencesGroup(**kw)
+            groups.append(g)
+            self.stats_page.add(g)
+            return g
+
+        # tiles: the headline numbers
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                           min_children_per_line=2, max_children_per_line=3,
+                           column_spacing=12, row_spacing=12)
+        cfg = load_config()
+        limit = cfg.tts.google_monthly_char_limit
+        google = CharBudget(limit)._load()["chars"]
+        for value, caption in ((s["today"], "breaks today"), (s["week"], "breaks this week"),
+                               (s["all"], "breaks all time"), (f"${s['cost_month']:.2f}", "AI this month"),
+                               (f"{google:,} / {limit:,}", "Google voice characters this month"),
+                               (f"{s['air'] / 3600:.1f} h", "on air")):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                          margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+            box.append(Gtk.Label(label=str(value), css_classes=["title-2"], xalign=0))
+            box.append(Gtk.Label(label=caption, css_classes=["dim-label"], xalign=0))
+            flow.append(Gtk.Frame(child=box, css_classes=["card"]))
+        group(description="Stored only on this computer and never sent anywhere. "
+                          "Counts and costs only, no song names.").add(flow)
+
+        # the chart: breaks per day
+        g = group(title="Breaks per day", description=f"The last {stats.DAYS} days")
+        g.add(self._stats_chart(s["days"]))
+
+        g = group(title="Hosts")
+        for name, h in sorted(s["hosts"].items(), key=lambda kv: -kv[1]["breaks"]):
+            extra = ", ".join(f"{h[k]} {k}{'s' if h[k] != 1 else ''}"
+                              for k in ("farewell", "arrival") if h[k])
+            g.add(Adw.ActionRow(title=GLib.markup_escape_text(name or "Unnamed host"),
+                                subtitle=f"{h['breaks']} break{'s' if h['breaks'] != 1 else ''} · "
+                                         f"{h['air'] / 3600:.1f} h on the mic" + (f" · {extra}" if extra else "")))
+        if not s["hosts"]:
+            g.add(Adw.ActionRow(title="No breaks yet", subtitle="Go on air and they show up here"))
+
+        g = group(title="Reliability")
+        share = s["played_share"]
+        g.add(Adw.ActionRow(title="Breaks that played",
+                            subtitle="—" if share is None else
+                            f"{share:.0%} of {s['all'] + s['skipped']}"))
+        for reason, n in s["reasons"].most_common():
+            g.add(Adw.ActionRow(title=f"Skipped: {reason}", subtitle=f"{n}×"))
+
+        g = group(title="Cost", description="Estimated from the script writer's published prices; "
+                                            "local Ollama models are free.")
+        for title, value in (("Per break, on average", f"${s['cost_per_break']:.4f}"),
+                             ("Per day this month", f"${s['cost_per_day']:.3f}"),
+                             ("This month, at this pace", f"${s['month_estimate']:.2f}"),
+                             ("All time", f"${s['cost']:.2f}"),
+                             ("Most spent on", s["top_model"] or "—"),
+                             ("Tokens (in / out)", f"{s['tokens'][0]:,} / {s['tokens'][1]:,}")):
+            g.add(Adw.ActionRow(title=title, subtitle=value))
+
+        g = group()
+        reset = Gtk.Button(label="Reset statistics", halign=Gtk.Align.CENTER,
+                           css_classes=["destructive-action", "pill"])
+        reset.connect("clicked", lambda *_: self._confirm_stats_reset())
+        g.add(reset)
+
+    def _stats_chart(self, days: dict) -> Gtk.Widget:
+        """Stacked bars: played (blue) under skipped (orange); hover a day for its numbers."""
+        items = list(days.items())
+        dark = Adw.StyleManager.get_default().get_dark()
+        colors = ((0x39, 0x87, 0xe5), (0xd9, 0x59, 0x26)) if dark else \
+                 ((0x2a, 0x78, 0xd6), (0xeb, 0x68, 0x34))
+        top = max(1, max(p + k for p, k in days.values()))
+        area = Gtk.DrawingArea(content_height=150, hexpand=True, has_tooltip=True)
+        pad_b = 18   # room for the date labels
+
+        def slot(w):
+            return w / len(items)
+
+        def draw(_a, cr, w, h, _d=None):
+            ink = area.get_color()
+            plot = h - pad_b
+            # a recessive baseline and a top line with the scale
+            cr.set_source_rgba(ink.red, ink.green, ink.blue, 0.15)
+            cr.rectangle(0, plot, w, 1)
+            cr.rectangle(0, 0, w, 1)
+            cr.fill()
+            for i, (_day, (played, skipped)) in enumerate(items):
+                x, bw = i * slot(w) + 1, max(2.0, slot(w) - 2)   # 2px gap between bars
+                y = plot
+                for n, rgb, last in ((played, colors[0], not skipped), (skipped, colors[1], True)):
+                    if not n:
+                        continue
+                    bh = n / top * (plot - 4)
+                    cr.set_source_rgb(*(c / 255 for c in rgb))
+                    r = min(4, bw / 2, bh) if last else 0          # rounded only at the bar's end
+                    y -= bh
+                    cr.new_sub_path()
+                    cr.arc(x + r, y + r, r, 3.1416, 4.7124)
+                    cr.arc(x + bw - r, y + r, r, 4.7124, 0)
+                    cr.line_to(x + bw, y + bh)
+                    cr.line_to(x, y + bh)
+                    cr.close_path()
+                    cr.fill()
+                    y -= 2                                         # 2px gap between segments
+            cr.set_source_rgba(ink.red, ink.green, ink.blue, 0.6)
+            cr.set_font_size(11)
+            cr.move_to(2, 11)
+            cr.show_text(str(top))
+            for i, text in ((0, f"{items[0][0]:%-d %b}"), (len(items) - 1, "Today")):
+                ext = cr.text_extents(text)
+                x = min(max(0, i * slot(w) + slot(w) / 2 - ext.width / 2), w - ext.width - 2)
+                cr.move_to(x, h - 4)
+                cr.show_text(text)
+
+        def tooltip(_a, x, _y, _kb, tip):
+            i = int(x // slot(area.get_width()))
+            if not 0 <= i < len(items):
+                return False
+            day, (played, skipped) = items[i]
+            tip.set_text(f"{day:%a %-d %b}: {played} played, {skipped} skipped")
+            return True
+
+        area.set_draw_func(draw)
+        area.connect("query-tooltip", tooltip)
+        legend = Gtk.Box(spacing=16, margin_top=8)
+        for (rgb, label) in zip(colors, ("Played", "Skipped")):
+            hexc = "#%02x%02x%02x" % rgb
+            legend.append(Gtk.Label(use_markup=True, label=f"<span foreground='{hexc}'>■</span> {label}"))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=12, margin_bottom=12,
+                      margin_start=12, margin_end=12)
+        box.append(area)
+        box.append(legend)
+        return Gtk.Frame(child=box, css_classes=["card"])
+
+    def _confirm_stats_reset(self) -> None:
+        dialog = Adw.AlertDialog(heading="Reset statistics?",
+                                 body="All counts, costs and on-air time are deleted. "
+                                      "This month's Google usage counter is kept, because it "
+                                      "protects the free tier.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("reset", "Reset")
+        dialog.set_response_appearance("reset", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, r: r == "reset" and (stats.reset(), self._refresh_stats()))
+        dialog.present(self)
 
     # ---------- Log ----------
 

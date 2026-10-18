@@ -18,6 +18,7 @@ from .ducking import Ducker
 from .facts import FactFinder
 from .models import PlayerState, Track, _fmt
 from .player import PlayerControl, PlayerUnavailable
+from . import stats
 from .script import ScriptWriter
 from .spotify_api import RateLimited, SpotifyClient, SpotifyError
 from .tts import TTSProvider, build_tts
@@ -99,6 +100,7 @@ class RadioHost:
         self.force_break = False            # "break after this song", set by the GUI
         # DJ rotation
         self.on_mic_since = time.monotonic()   # when the current host took over
+        self.air_since = time.monotonic()      # for the statistics
         self.arriving_from: str | None = None  # set after a handover until the arrival break plays
         self.handover_to: str | None = None    # host picked in the app while on air
         self.handovers = 0                     # read by the GUI to notice a new host
@@ -171,9 +173,14 @@ class RadioHost:
         log.info("Facts for %s: %d found", nxt, len(facts.items))
         for f in facts.items:
             log.debug("  fact: %s", f)
+        t_llm = time.monotonic()
         script = self.writer.write(nxt, facts, previous, kind, other_host,
                                    station=self.mention_station(kind),
                                    clock=self.mention_time(kind))
+        if not self.dry_run:   # what this break cost (a skipped one costs the same)
+            stats.record("made", host=self.cfg.host.name, **getattr(self.writer, "usage", {}),
+                         llm_s=round(time.monotonic() - t_llm, 1), tts=self.tts.name,
+                         chars=len(script), words=len(script.split()), facts=len(facts.items))
         log.info("Script for %s (%d words):\n    %s", nxt, len(script.split()), script)
         entry = {"time": time.strftime("%H:%M"), "track": nxt, "previous": previous,
                  "host": self.cfg.host.name, "kind": kind, "script": script,
@@ -300,6 +307,8 @@ class RadioHost:
                 self._stop.wait(TICK)
             log.info("Off air.")
         finally:
+            if not self.dry_run:
+                self._record_air()
             if self.clip:
                 self.clip.stop()
             self.pool.shutdown(wait=False, cancel_futures=True)
@@ -367,7 +376,7 @@ class RadioHost:
                 self.do_break(state, brk)
                 self._after_break(p)
             else:
-                self.cancel(p, "break not ready/verified when the track ended")
+                self.cancel(p, "break not ready/verified when the track ended", "late")
 
     def on_track_change(self, state: PlayerState) -> None:
         prev, played = self.cur, self.cur_max_pos
@@ -405,10 +414,12 @@ class RadioHost:
         log.info("Now playing: %s [%s] (%d/%d toward next break)", new,
                  _fmt(state.duration_ms), self.counter, self.cfg.brk.every_n_tracks)
 
-    def cancel(self, p: Plan, reason: str) -> None:
+    def cancel(self, p: Plan, reason: str, why: str = "music") -> None:
+        """why: the reason's group for the statistics (stats.SKIPS), never the song names."""
         if not p.cancelled:
             p.cancelled = reason
             log.info("Skipping break: %s", reason)
+            stats.record("skipped", why=why)
 
     # ---------- planning ----------
 
@@ -426,7 +437,7 @@ class RadioHost:
         if p.gen and p.gen.done() and p.gen.exception():
             e = p.gen.exception()
             log.debug("generation error", exc_info=e)
-            self.cancel(p, f"generating the break failed: {type(e).__name__}: {e}")
+            self.cancel(p, f"generating the break failed: {type(e).__name__}: {e}", "error")
             return
 
         if p.check is not None:
@@ -452,7 +463,7 @@ class RadioHost:
 
         def retry(delay: float, why: str) -> None:
             if kind == "final" and rem < self._lead_ms() + delay * 1000:
-                self.cancel(p, f"final queue check failed ({why})")
+                self.cancel(p, f"final queue check failed ({why})", "error")
                 return
             log.debug("queue check (%s) retry in %.1fs: %s", kind, delay, why)
             p.retry_at = time.monotonic() + delay
@@ -489,7 +500,7 @@ class RadioHost:
             log.info("Queue changed: next is now %s (was %s)", nxt, p.next)
         if rem < self._min_regen():
             if p.next is None:
-                return self.cancel(p, "too little time left to prepare a break")
+                return self.cancel(p, "too little time left to prepare a break", "late")
             return self.cancel(p, f"queue changed to {nxt} too late to regenerate")
         p.next = nxt
         p.verified = False
@@ -526,7 +537,7 @@ class RadioHost:
             self._decide_kind(p)
             p.gen = self.pool.submit(self.generate, p.next, p.for_track, p.kind, p.other_host)
         elif p.kind == "farewell":   # it names the wrong host
-            self.cancel(p, "host change came too late to rewrite the farewell")
+            self.cancel(p, "host change came too late to rewrite the farewell", "handover")
         else:
             p.wanted = self.handover_to   # too late: the farewell is the break after this one
 
@@ -554,6 +565,8 @@ class RadioHost:
     def hand_over(self, name: str) -> None:
         """The next host takes the mic: their persona and voice, without restarting the loop."""
         old = self.cfg.host.name
+        if not self.dry_run:
+            self._record_air()
         switch_host(self.cfg, name)
         try:
             self.writer = ScriptWriter(self.cfg.llm, self.cfg.host, self.cfg.brk,
@@ -574,6 +587,16 @@ class RadioHost:
             except (OSError, ValueError, KeyError) as e:   # KeyError: deleted in the app meanwhile
                 log.warning("Couldn't save the new host: %s", e)
 
+    def _record_played(self, p: Plan) -> None:
+        stats.record("played", host=self.cfg.host.name, type=p.kind or "",
+                     transition=self.cfg.brk.transition)
+
+    def _record_air(self) -> None:
+        """Time on air for the host on the mic, at a handover and when going off air."""
+        now = time.monotonic()
+        stats.record("air", host=self.cfg.host.name, s=round(now - self.air_since))
+        self.air_since = now
+
     # ---------- the break ----------
 
     def do_transition(self, state: PlayerState, brk: Break) -> None:
@@ -589,6 +612,7 @@ class RadioHost:
             p.pause_instead = True   # the stream vanished; pause at the end instead
             return
         p.done, self.force_break, self.counter, self.cur_counted = True, False, 0, True
+        self._record_played(p)
         log.info("ON AIR over the music: introducing %s", brk.next)
         ending, coming = state.track, brk.next
         user_paused = False
@@ -690,6 +714,7 @@ class RadioHost:
         if self.dry_run:
             log.info("[dry run] Would pause now and introduce %s", brk.next)
             return
+        self._record_played(p)
 
         expected = state.track  # the track that must stay loaded while we talk
         b = self.cfg.brk

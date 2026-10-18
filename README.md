@@ -289,6 +289,7 @@ after 3 minutes and says what to check. Still stuck?
 | **On Air** | The studio sign: grey **OFF**; green **READY** while waiting, with how many songs are left or a countdown to the break; red pulsing **ON AIR** while the host talks, with the time left. Also the on-air switch, the host and voice volume, **Break after this song**, the current song, and every break since the app opened (who said it, Song 1 → Song 2; ▶ replays one). |
 | **Host** | Everything about the host, applied immediately: the **station** (its name, and **Rotate hosts** every N minutes, see below); language, name, personality, and saved **hosts** (pick one from the list to switch name, personality and voice together; **New Host…** creates another); the **script writer** (Claude Sonnet 5, Haiku 4.5, Opus 5, or a local Ollama model); the **voice** (volume with a ▶ test, and all Google and Piper voices for the language with ▶ samples). Each language keeps its own voice. |
 | **Settings** | Breaks (how often, the transition, the sounds before and after the host: built-in, your own file, or a folder of sounds played at random, music volume while talking, length, when a skipped song still counts), advanced options, accounts, **Run setup again**, and **Reset everything**. |
+| **Stats** | Breaks today, this week and all time, AI cost this month, Google voice characters, hours on air; breaks per day for the last 30 days (played vs. skipped), per host, why breaks were skipped, and cost per break, per day and the month's estimate. **Reset statistics** clears it. |
 | **Log** | What the app is doing, including the full text of every break and why a break was skipped. |
 | **Contact** | Version, links to the project page, bug reports, ideas (in Discussions) and updates, **Copy system info** for bug reports, and credits. |
 
@@ -411,7 +412,9 @@ voice about halfway through, and the music fades back up afterwards.
 | **GitHub** | One request for the latest release when the app opens (can be turned off in Settings → Advanced). |
 
 Keys are stored in `~/.config/ai-radio-host/.env` (readable only by you). The
-app has no server of its own and collects nothing.
+app has no server of its own and collects nothing. The **Stats** tab's numbers live
+in `~/.local/state/ai-radio-host/stats.jsonl` on your computer only: counts, costs
+and host names, never song names.
 
 ## Google Cloud TTS
 

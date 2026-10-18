@@ -122,6 +122,7 @@ def host(monkeypatch):
     h.last_state, h.history, h._stop = None, [], threading.Event()
     h.talking, h.force_break = None, False
     h.on_mic_since, h.arriving_from, h.handover_to, h.handovers = loop_mod.time.monotonic(), None, None, 0
+    h.air_since = h.on_mic_since
     h.kinds = []
 
     def generate(nxt, prev, kind="", other=""):
