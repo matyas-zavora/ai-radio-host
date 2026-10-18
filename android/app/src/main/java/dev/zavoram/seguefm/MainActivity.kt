@@ -4,6 +4,7 @@ import android.Manifest
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,6 +60,10 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     lateinit var s: Settings
     private var replay: MediaPlayer? = null
+    /** While a past break plays again the sign lights up too, like on the PC. */
+    var replayEndsAt = 0L
+        private set
+    val replayRemainingMs get() = maxOf(0L, replayEndsAt - SystemClock.elapsedRealtime())
     /** Bumped twice a second while the app is open: the live parts of the screens read it. */
     val tick = mutableIntStateOf(0)
     /** Read off the UI thread (Spotify's queue is a big binder call): access and, off air, what plays. */
@@ -111,6 +116,7 @@ class MainActivity : ComponentActivity() {
         replay = null
         if (!f.exists()) return toast("That break's sound was cleaned up; only the last ten are kept")
         replay = MediaPlayer().apply { setDataSource(f.path); prepare(); start() }
+        replayEndsAt = SystemClock.elapsedRealtime() + (replay?.duration ?: 0)
     }
 }
 

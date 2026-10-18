@@ -41,6 +41,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -91,49 +95,62 @@ fun OnAirScreen(a: MainActivity, pad: PaddingValues) {
     }
 }
 
+/** The studio light, as on the PC: grey OFF, green READY (on air, waiting), red pulsing ON AIR
+ *  (the host talking, or a past break playing again), with a timer under it. */
+private enum class Light(val label: String, val bg: Color, val fg: Color, val border: Color, val glow: Color) {
+    OFF("OFF", Color(0xFF2B2B2B), Color(0xFF7C7C7C), Color(0xFF3D3D3D), Color.Transparent),
+    READY("READY", Color(0xFF16843A), Color(0xFFEFFFF3), Color(0xFF3FD36B), Color(0xFF2BD45F)),
+    LIVE("ON AIR", OnAirRed, Color(0xFFFFF6F0), Color(0xFFFF5A40), Color(0xFFFF2A14)),
+}
+
 @Composable
 private fun OnAirSign(a: MainActivity, st: Station?) {
     a.tick.intValue; Settings.rev.intValue   // its own reads: Compose skips it when only the parent redraws
     val s = a.s
-    val on = st != null
-    val talking = st?.talking != null
+    val replaying = a.replayRemainingMs > 0
+    val light = when { st?.talking != null || replaying -> Light.LIVE; st != null -> Light.READY; else -> Light.OFF }
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
-        1f, 0.55f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse")
-    val bg by animateColorAsState(if (on) OnAirRed else MaterialTheme.colorScheme.surfaceContainerHighest, label = "bg")
-    val fg = if (on) Color.White else MaterialTheme.colorScheme.onSurface
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = bg)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).alpha(if (talking) pulse else 1f).background(if (on) Color.White else MaterialTheme.colorScheme.outline, CircleShape))
-                Spacer(Modifier.width(10.dp))
-                Text(if (on) "ON AIR" else "OFF AIR", color = fg, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-                Spacer(Modifier.weight(1f))
-                if (talking) Text(fmt(st.talkRemainingMs), color = fg, style = MaterialTheme.typography.titleLarge)
+        0.45f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "pulse")
+    val bg by animateColorAsState(light.bg, tween(250), label = "bg")
+    val border by animateColorAsState(light.border, tween(250), label = "border")
+    val glow = when (light) { Light.LIVE -> light.glow.copy(alpha = pulse); Light.READY -> light.glow.copy(alpha = 0.5f); else -> Color.Transparent }
+    val timer = when { st?.talking != null -> st.timer(); replaying -> fmt(a.replayRemainingMs); else -> st?.timer().orEmpty() }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+           verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(
+            Modifier.fillMaxWidth(0.82f)
+                .shadow(if (light == Light.OFF) 0.dp else if (light == Light.LIVE) (10 + 14 * pulse).dp else 12.dp,
+                        RoundedCornerShape(18.dp), ambientColor = glow, spotColor = glow)
+                .background(bg, RoundedCornerShape(18.dp))
+                .border(3.dp, border, RoundedCornerShape(18.dp))
+                .padding(vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(light.label, color = light.fg, fontSize = 38.sp, fontWeight = FontWeight.Black, letterSpacing = 8.sp)
+            Text(timer.ifEmpty { "\u00a0" }, color = light.fg, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 3.sp)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(s.host.name.ifEmpty { "Unnamed host" } + " on the mic", style = MaterialTheme.typography.titleMedium)
+            Text(when {
+                     st != null -> st.status()
+                     replaying -> "Playing a past break"
+                     else -> "${s.everyN.songs()} between breaks · ${transitionName(s.transition)}"
+                 }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                 textAlign = TextAlign.Center)
+            st?.handoverTo?.let { Text("${it.ifEmpty { "Unnamed host" }} takes over after the next break",
+                                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
+        }
+        if (st != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val canRequest = st.talking == null && !st.breakDue && !st.forceBreak
+            FilledTonalButton({ st.requestBreak(); a.refresh() }, Modifier.weight(1f).height(52.dp), enabled = canRequest) {
+                Icon(Icons.Outlined.Campaign, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                Text(when { canRequest -> "Break after this song"; st.forceBreak -> "Break requested"; else -> "Break coming up" })
             }
-            Column {
-                Text(s.host.name.ifEmpty { "Unnamed host" } + " on the mic", color = fg, style = MaterialTheme.typography.titleMedium)
-                Text(if (st == null) "${s.everyN.songs()} between breaks · ${transitionName(s.transition)}"
-                     else st.status(), color = fg.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
-                st?.handoverTo?.let { Text("${it.ifEmpty { "Unnamed host" }} takes over after the next break",
-                                            color = fg.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium) }
-            }
-            if (on) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val canRequest = !talking && !st.breakDue && !st.forceBreak
-                Button({ st.requestBreak(); a.refresh() }, enabled = canRequest,
-                       colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = OnAirRed,
-                           disabledContainerColor = Color.White.copy(alpha = 0.25f), disabledContentColor = Color.White.copy(alpha = 0.7f))) {
-                    Icon(Icons.Outlined.Campaign, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                    Text(when { canRequest -> "Break after this song"; st.forceBreak -> "Break requested"; else -> "Break coming up" })
-                }
-                Spacer(Modifier.weight(1f))
-                Button({ RadioService.stop(a); a.refresh() }, colors = ButtonDefaults.buttonColors(containerColor = Color.Black.copy(alpha = 0.25f), contentColor = Color.White)) {
-                    Text("Go off air")
-                }
-            } else Button({ RadioService.start(a); a.refresh() }, Modifier.fillMaxWidth().height(52.dp),
-                          enabled = a.s.claudeKey.isNotBlank() && a.access,
-                          colors = ButtonDefaults.buttonColors(containerColor = OnAirRed, contentColor = Color.White)) {
-                Text("Go on air", style = MaterialTheme.typography.titleMedium)
-            }
+            OutlinedButton({ RadioService.stop(a); a.refresh() }, Modifier.height(52.dp)) { Text("Go off air") }
+        } else Button({ RadioService.start(a); a.refresh() }, Modifier.fillMaxWidth().height(56.dp),
+                      enabled = s.claudeKey.isNotBlank() && a.access,
+                      colors = ButtonDefaults.buttonColors(containerColor = OnAirRed, contentColor = Color.White)) {
+            Text("Go on air", style = MaterialTheme.typography.titleMedium)
         }
     }
 }

@@ -38,7 +38,7 @@ class RadioService : Service() {
                 override fun run() {
                     if (station !== st) return
                     getSystemService(NotificationManager::class.java)
-                        .notify(1, notification(st.status(), Settings(this@RadioService).host.name))
+                        .notify(1, notification(listOf(st.timer(), st.status()).filter { it.isNotEmpty() }.joinToString(" · "), Settings(this@RadioService).host.name))
                     updates.postDelayed(this, 5000)
                 }
             })

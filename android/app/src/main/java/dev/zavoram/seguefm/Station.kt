@@ -114,27 +114,34 @@ class Station(private val ctx: Context, private val s: Settings, private val log
 
     /** For the app: what happens next, in a few words. */
     fun status(): String {
-        talking?.let { return "On air: introducing $it" }
-        val st = lastState ?: return "Waiting for Spotify"
-        if (!forceBreak && counter + 1 < s.everyN) {
-            val n = s.everyN - counter - 1
-            return "Break after $n more song${if (n != 1) "s" else ""}"
-        }
+        talking?.let { return "Introducing $it" }
+        if (lastState == null) return "Waiting for Spotify"
+        if (!forceBreak && counter + 1 < s.everyN) return "Songs to go before the next break"
         val p = plan
         if (p?.cancelled != null) return "Skipped: ${p.cancelled}"
-        if (p == null || p.done) return "Break after this song"
+        return when {
+            p == null || p.done -> "Break after this song"
+            p.next == null -> "Break after this song · reading the queue"
+            p.ready == null -> "Break after this song · writing it"
+            p.kind == "farewell" -> "Break ready · a farewell, ${p.otherHost.ifEmpty { "the next host" }} takes over"
+            else -> "Break ready"
+        }
+    }
+
+    /** The sign's timer: the host's time left, songs to go, the countdown to the break, or "skipped". */
+    fun timer(): String {
+        if (talking != null) return fmt(talkRemainingMs)
+        val st = lastState ?: return ""
+        if (!forceBreak && counter + 1 < s.everyN) return (s.everyN - counter - 1).songs()
+        val p = plan
+        if (p?.cancelled != null) return "skipped"
+        if (p?.done == true) return ""
         val lead = when {
-            s.transition == "duck" -> ((p.ready?.seconds ?: s.maxSeconds.toDouble()) * 500).toLong() + FADE_MS
+            s.transition == "duck" -> ((p?.ready?.seconds ?: s.maxSeconds.toDouble()) * 500).toLong() + FADE_MS
             jingleFade -> fadeLeadMs()
             else -> s.leadMs
         }
-        val what = when {
-            p.next == null -> "reading the queue"
-            p.ready == null -> "preparing"
-            p.kind == "farewell" -> "ready, a farewell to ${p.otherHost.ifEmpty { "the next host" }}"
-            else -> "ready"
-        }
-        return "Break in ${fmt(st.remainingMs - lead)} · $what"
+        return fmt(st.remainingMs - lead)
     }
 
     val talkRemainingMs get() = if (talking != null) maxOf(0, talkEndsAt - SystemClock.elapsedRealtime()) else 0
