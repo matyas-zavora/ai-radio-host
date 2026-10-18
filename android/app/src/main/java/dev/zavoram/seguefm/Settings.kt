@@ -39,6 +39,8 @@ class Settings(ctx: Context) {
     var rotationMinutes get() = p.getInt("rotation_minutes", 60); set(v) = put("rotation_minutes", v)
     var googleEmail get() = str("google_email", ""); set(v) = put("google_email", v)
     var googleKey get() = str("google_key", ""); set(v) = put("google_key", v)         // PKCS#8 DER, base64
+    /** The first-start tutorial was finished or skipped; existing setups (a key already there) skip it. */
+    var tutorialDone get() = p.getBoolean("tutorial_done", claudeKey.isNotBlank()); set(v) = put("tutorial_done", v)
     var checkUpdates get() = p.getBoolean("check_updates", true); set(v) = put("check_updates", v)
     var googleFallback get() = p.getBoolean("google_fallback", true); set(v) = put("google_fallback", v)
     // shortcut: the free tier is shared with the PC app, which counts its own use; a third each

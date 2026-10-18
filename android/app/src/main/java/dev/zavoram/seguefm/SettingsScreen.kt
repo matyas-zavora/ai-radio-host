@@ -130,7 +130,10 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
             Line("Check for updates when the app opens", "Asks GitHub for the latest release") {
                 Switch(s.checkUpdates, { s.checkUpdates = it })
             }
-            OutlinedButton({ a.checkForUpdate(tell = true) }) { Text("Check now") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ a.checkForUpdate(tell = true) }) { Text("Check now") }
+                OutlinedButton({ s.tutorialDone = false }) { Text("Show the tutorial") }
+            }
         }
         Section("Get in touch", "Bug reports and ideas go through GitHub") {
             CONTACT_LINKS.forEach { (title, sub, url) ->

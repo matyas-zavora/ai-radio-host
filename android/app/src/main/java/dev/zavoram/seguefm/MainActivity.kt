@@ -157,6 +157,8 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 @Composable
 private fun App(a: MainActivity) {
     var tab by rememberSaveable { mutableStateOf(Tab.ON_AIR) }
+    Settings.rev.intValue
+    if (!a.s.tutorialDone) return Tutorial(a) { a.s.tutorialDone = true; tab = Tab.ON_AIR }
     Scaffold(bottomBar = {
         NavigationBar {
             Tab.entries.forEach { t ->
