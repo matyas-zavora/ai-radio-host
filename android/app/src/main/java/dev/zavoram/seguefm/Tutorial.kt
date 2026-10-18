@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Radio
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -52,12 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/** First start: what the app does and the three things it needs, one page each. */
+/** A swipeable set of full-screen pages with Skip, dots and Next; the setup and the tour use it. */
 @Composable
-fun Tutorial(a: MainActivity, done: () -> Unit) {
-    a.tick.intValue; Settings.rev.intValue   // the ticks appear as soon as a step is done
-    val s = a.s
-    val pages = 5
+fun Walkthrough(pages: Int, finish: String, done: () -> Unit, page: @Composable (Int) -> Unit) {
     val pager = rememberPagerState { pages }
     val scope = rememberCoroutineScope()
     BackHandler(pager.currentPage > 0) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
@@ -67,7 +63,29 @@ fun Tutorial(a: MainActivity, done: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 TextButton(done) { Text("Skip") }
             }
-            HorizontalPager(pager, Modifier.weight(1f)) { page ->
+            HorizontalPager(pager, Modifier.weight(1f)) { page(it) }
+            Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(pages) { i ->
+                        Box(Modifier.size(if (i == pager.currentPage) 10.dp else 8.dp).background(
+                            if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                val last = pager.currentPage == pages - 1
+                Button({ if (last) done() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+                       Modifier.height(48.dp)) { Text(if (last) finish else "Next") }
+            }
+        }
+    }
+}
+
+/** First start: what the app does and the three things it needs, one page each. */
+@Composable
+fun Tutorial(a: MainActivity, done: () -> Unit) {
+    a.tick.intValue; Settings.rev.intValue   // the ticks appear as soon as a step is done
+    val s = a.s
+    Walkthrough(5, "Done", done) { page ->
                 when (page) {
                     0 -> Step(Icons.Outlined.Radio, "Your music, with a radio host",
                               "You pick the music in Spotify. Between the songs, an AI host introduces the next one, " +
@@ -110,29 +128,9 @@ fun Tutorial(a: MainActivity, done: () -> Unit) {
                         Light("OFF", Color(0xFF2B2B2B), Color(0xFF7C7C7C), "Not on air")
                         Light("READY", Color(0xFF16843A), Color(0xFFEFFFF3), "On air, waiting for the next break")
                         Light("ON AIR", OnAirRed, Color(0xFFFFF6F0), "The host is talking")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Hosts, jingles and how often the host talks: the Host and Settings tabs.",
-                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(pages) { i ->
-                        Box(Modifier.size(if (i == pager.currentPage) 10.dp else 8.dp).background(
-                            if (i == pager.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                val last = pager.currentPage == pages - 1
-                Button({ if (last) done() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
-                       Modifier.height(48.dp)) { Text(if (last) "Start" else "Next") }
-            }
-        }
-    }
 }
 
 @Composable

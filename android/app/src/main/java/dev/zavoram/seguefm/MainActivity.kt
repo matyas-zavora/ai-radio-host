@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
     /** A newer release with a phone app, found when the app opened; "downloading" while it loads. */
     val update = mutableStateOf<Release?>(null)
     val updating = mutableStateOf(false)
+    /** The feature tour is showing (after the setup, or from Settings → Help). */
+    val touring = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -159,6 +161,8 @@ private fun App(a: MainActivity) {
     var tab by rememberSaveable { mutableStateOf(Tab.ON_AIR) }
     Settings.rev.intValue
     if (!a.s.tutorialDone) return Tutorial(a) { a.s.tutorialDone = true; tab = Tab.ON_AIR }
+    if (a.touring.value) return Tour { a.touring.value = false; a.s.tourOffered = true; tab = Tab.ON_AIR }
+    if (!a.s.tourOffered) return TourOffer({ a.touring.value = true }, { a.s.tourOffered = true })
     Scaffold(bottomBar = {
         NavigationBar {
             Tab.entries.forEach { t ->

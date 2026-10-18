@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -130,9 +132,14 @@ fun SettingsScreen(a: MainActivity, pad: PaddingValues) {
             Line("Check for updates when the app opens", "Asks GitHub for the latest release") {
                 Switch(s.checkUpdates, { s.checkUpdates = it })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ a.checkForUpdate(tell = true) }) { Text("Check now") }
-                OutlinedButton({ s.tutorialDone = false }) { Text("Show the tutorial") }
+            OutlinedButton({ a.checkForUpdate(tell = true) }) { Text("Check now") }
+        }
+        Section("Help") {
+            Line("Take the tour", "What every tab and option does, in a minute") {
+                IconButton({ a.touring.value = true }) { Icon(Icons.Outlined.Explore, "Take the tour") }
+            }
+            Line("Run the setup again", "Notification access, importing from the PC, battery") {
+                IconButton({ s.tutorialDone = false }) { Icon(Icons.Outlined.RestartAlt, "Run the setup again") }
             }
         }
         Section("Get in touch", "Bug reports and ideas go through GitHub") {
