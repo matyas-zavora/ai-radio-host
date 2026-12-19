@@ -9,7 +9,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DEV = (PROJECT_DIR / "pyproject.toml").exists()   # running from a source checkout
@@ -334,6 +334,17 @@ def set_env(values: dict[str, str]) -> Path:
 
 SECRET_KEYS = ("SPOTIFY_CLIENT_ID", "ANTHROPIC_API_KEY", "ANTHROPIC_WORKSPACE_ID",
                "GOOGLE_APPLICATION_CREDENTIALS")
+
+
+def reload_secrets() -> None:
+    """Re-read the keys from .env into this process, so a key changed while the app runs
+    is used from the next request on, without a restart. Same precedence as load_config."""
+    files = [CONFIG_DIR / ".env"] + ([PROJECT_DIR / ".env"] if DEV else [])
+    for path in files:  # later files win
+        if path.exists():
+            for key, value in dotenv_values(path).items():
+                if key in SECRET_KEYS and value:
+                    os.environ[key] = value
 
 
 def reset_all() -> list[Path]:

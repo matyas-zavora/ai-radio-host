@@ -17,7 +17,7 @@ from datetime import datetime
 import anthropic
 import httpx
 
-from .config import LANGUAGES, BreakConfig, HostConfig, LLMConfig
+from .config import LANGUAGES, BreakConfig, HostConfig, LLMConfig, reload_secrets
 from .facts import base_title
 from .models import Facts, Track
 
@@ -90,12 +90,9 @@ def speakable(name: str) -> str:
 class ScriptWriter:
     def __init__(self, llm: LLMConfig, host: HostConfig, brk: BreakConfig, station: str = ""):
         self.llm = llm
+        self._client_keys: tuple[str | None, str | None] | None = None
         if llm.provider == "anthropic":
-            # Keys not scoped to a workspace need the workspace ID on every request.
-            workspace = os.environ.get("ANTHROPIC_WORKSPACE_ID")
-            self.client = anthropic.Anthropic(
-                timeout=30.0, max_retries=2,
-                default_headers={"anthropic-workspace-id": workspace} if workspace else None)
+            self._anthropic()
         elif llm.provider == "ollama":
             # Local models can be slow on CPU; there's a whole song to wait.
             self.http = httpx.Client(base_url=llm.ollama_url.rstrip("/"), timeout=120.0)
@@ -189,9 +186,22 @@ class ScriptWriter:
             raise ScriptError(f"script too long ({words} words, max {self.max_words})")
         return text
 
+    def _anthropic(self) -> anthropic.Anthropic:
+        """The client for the key in .env now: a key swapped while running needs no restart."""
+        reload_secrets()
+        keys = (os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("ANTHROPIC_WORKSPACE_ID"))
+        if keys != self._client_keys:
+            api_key, workspace = keys
+            # Keys not scoped to a workspace need the workspace ID on every request.
+            self.client = anthropic.Anthropic(
+                api_key=api_key, timeout=30.0, max_retries=2,
+                default_headers={"anthropic-workspace-id": workspace} if workspace else None)
+            self._client_keys = keys
+        return self.client
+
     def _claude(self, user: str) -> str:
         try:
-            response = self.client.messages.create(
+            response = self._anthropic().messages.create(
                 model=self.llm.model,
                 max_tokens=4000,
                 system=self.system,

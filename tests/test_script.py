@@ -103,8 +103,24 @@ def test_effort_only_sent_to_models_that_support_it():
                       content=[NS(type="text", text="Hi.")])
 
     w = writer()
-    w.client = NS(messages=Messages())
+    w._anthropic = lambda: NS(messages=Messages())
     for model in ("claude-haiku-4-5", "claude-sonnet-5"):
         w.llm = LLMConfig(provider="anthropic", model=model)
         assert w._claude("go") == "Hi."
     assert "output_config" not in sent[0] and "effort" in sent[1]["output_config"]
+
+
+def test_anthropic_key_changed_in_env_is_used_without_restart(tmp_path, monkeypatch):
+    from radiohost import config
+    env = tmp_path / ".env"
+    env.write_text("ANTHROPIC_API_KEY=old-key\n")
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config, "DEV", False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_WORKSPACE_ID", raising=False)
+    w = ScriptWriter(LLMConfig(provider="anthropic"), HostConfig(), BreakConfig())
+    first = w._anthropic()
+    assert first.api_key == "old-key"
+    assert w._anthropic() is first  # unchanged key keeps the client
+    env.write_text("ANTHROPIC_API_KEY=new-key\n")
+    assert w._anthropic().api_key == "new-key"
